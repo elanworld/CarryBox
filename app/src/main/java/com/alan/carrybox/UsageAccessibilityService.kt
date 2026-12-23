@@ -2,73 +2,145 @@ package com.alan.carrybox
 
 import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityNodeInfo
+import com.alan.carrybox.monitor.MonitorConfigStore
+import com.alan.carrybox.monitor.SafeWindowTitleExtractor
+import com.alan.carrybox.monitor.TitleSanitizer
+import com.alan.carrybox.monitor.UsagePushManager
+import com.alan.carrybox.monitor.UsageRecordFilter
+import com.alan.carrybox.monitor.UsageRepository
+import java.util.concurrent.Executors
 
 /**
- * 页面标题获取
+ * Foreground application & coarse page title monitor built on Android AccessibilityService.
+ *
+ * Privacy & authorization guarantees:
+ * - Only records when user explicitly enables both system Accessibility permission and
+ *   CarryBox's in-app monitoring switch.
+ * - Extracts only packageName, appName, sanitized coarse window/toolbar title, and timestamp.
+ * - Strictly avoids password fields, editable inputs, message bodies, and sensitive text.
+ * - Persists latest snapshot and bounded history queue durably to local SQLite.
  */
 class UsageAccessibilityService : AccessibilityService() {
-    // 定义一个全局变量用于存储上一个包名
-    private var previousPackageName: String? = null
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        // 检查事件类型，通常是 TYPE_WINDOW_STATE_CHANGED
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            // 获取当前窗口的包名和页面标题
-            val packageName = event.packageName?.toString() ?: return
-            val pageTitle = event.text.toString()
-            var text:String? = null
-            // 打印包名和页面标题
-            println("$packageName $pageTitle")
+    private val recordFilter = UsageRecordFilter()
+    private val ioExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "carrybox-usage-recorder").apply { isDaemon = true }
+    }
 
-            // 在此处保存页面标题数据，您可以选择使用 SharedPreferences、数据库等进行存储操作
-            savePageTitle(packageName, pageTitle)
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        val appContext = applicationContext
+        ioExecutor.execute {
+            try {
+                val latest = UsageRepository.getInstance(appContext).getLatestSnapshot()
+                if (latest != null) {
+                    recordFilter.seedFromSnapshot(
+                        latest.packageName,
+                        latest.pageTitle,
+                        latest.timestampMs
+                    )
+                }
+                UsagePushManager.ensureScheduledIfEnabled(appContext)
+            } catch (_: Exception) {
+                // Keep service resilient if storage initialization encounters an error
+            }
+        }
+    }
 
-            if (event.source == null) {
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null) return
+
+        val eventType = event.eventType
+        if (eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+        ) {
+            return
+        }
+
+        val appContext = applicationContext
+        val config = MonitorConfigStore.getMonitorConfig(appContext)
+        if (!config.monitoringEnabled) {
+            return
+        }
+
+        val packageName = event.packageName?.toString()?.trim() ?: return
+        if (TitleSanitizer.shouldIgnorePackage(packageName)) {
+            return
+        }
+
+        val eventClassName = event.className?.toString()
+        if (TitleSanitizer.isIgnoredWindowClass(eventClassName)) {
+            return
+        }
+
+        // For TYPE_WINDOW_CONTENT_CHANGED, skip if event originates from a password or editable field
+        if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            if (event.isPassword || TitleSanitizer.isDisallowedNodeClass(eventClassName)) {
                 return
             }
+        }
 
-            // 获取当前页面的根节点
-            val rootNode = rootInActiveWindow
-            if (rootNode != null) {
-                // 遍历根节点下的所有子节点，提取文本信息
-                val textList = mutableListOf<String>()
-                traverseNode(rootNode, textList)
-                text = textList.joinToString(separator = " ")
+        val rootNode = try {
+            rootInActiveWindow
+        } catch (_: Exception) {
+            null
+        }
+
+        val coarseTitle = try {
+            SafeWindowTitleExtractor.extractCoarseTitle(event, rootNode, packageName)
+        } finally {
+            if (rootNode != null && android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) {
+                @Suppress("DEPRECATION")
+                rootNode.recycle()
             }
-            applicationContext.triggerAppUsageTaskerEvent(AppUsageUpdate(packageName,text))
+        }
+
+        val nowMs = System.currentTimeMillis()
+        if (!recordFilter.shouldRecord(packageName, coarseTitle, nowMs, config)) {
+            return
+        }
+
+        ioExecutor.execute {
+            try {
+                val appName = SafeWindowTitleExtractor.resolveAppName(appContext, packageName)
+                val repo = UsageRepository.getInstance(appContext)
+                repo.insertRecord(
+                    packageName = packageName,
+                    appName = appName,
+                    pageTitle = coarseTitle,
+                    timestampMs = nowMs,
+                    source = "accessibility",
+                    config = config
+                )
+                saveLatestPageTitleCompat(packageName, coarseTitle)
+                UsagePushManager.ensureScheduledIfEnabled(appContext)
+
+                // Preserve existing Tasker event trigger using ONLY sanitized coarse title
+                if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                    appContext.triggerAppUsageTaskerEvent(AppUsageUpdate(packageName, coarseTitle))
+                }
+            } catch (_: Exception) {
+                // Never crash the AccessibilityService on transient I/O errors
+            }
         }
     }
 
     override fun onInterrupt() {
-        // 在服务中断时执行清理操作
+        // No-op; SQLite writes are flushed per transaction
     }
 
-    private fun savePageTitle(packageName: String, pageTitle: String) {
-        // 在这里实现保存页面标题数据的逻辑，例如使用 SharedPreferences
+    override fun onDestroy() {
+        super.onDestroy()
+        ioExecutor.shutdown()
+    }
+
+    /**
+     * Keeps backward compatibility with the legacy SharedPreferences key using sanitized coarse title.
+     */
+    private fun saveLatestPageTitleCompat(packageName: String, safeTitle: String) {
         val sharedPreferences = getSharedPreferences("pageTitleData", MODE_PRIVATE)
-        val editor = sharedPreferences.edit()
-        editor.putString(packageName, pageTitle)
-        editor.apply()
-    }
-
-    private fun traverseNode(node: AccessibilityNodeInfo?, textList: MutableList<String>): MutableList<String> {
-        if (node == null) {
-            return textList
-        }
-
-        // 检查节点是否包含文本内容
-        if (node.text != null) {
-            val text = node.text.toString()
-            // 将文本内容添加到列表
-            textList.add(text)
-        }
-
-        // 递归遍历子节点
-        for (i in 0 until node.childCount) {
-            traverseNode(node.getChild(i), textList)
-        }
-
-        return textList
+        sharedPreferences.edit()
+            .putString(packageName, safeTitle)
+            .apply()
     }
 }

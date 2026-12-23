@@ -2,7 +2,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
@@ -16,6 +22,7 @@
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.CarryBox"
@@ -29,6 +36,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".UsageMonitorSettingsActivity"
+            android:exported="false"
+            android:label="@string/monitor_settings_entry" />
+
         <activity
             android:name=".ActivityConfigBasicAction"
             android:exported="true"
@@ -53,6 +66,24 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
             android:label="query usage">
+            <intent-filter>
+                <action android:name="com.twofortyfouram.locale.intent.action.EDIT_SETTING" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".ActivityConfigUsageQueueTaskerAction"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="CarryBox 本地使用记录">
+            <intent-filter>
+                <action android:name="com.twofortyfouram.locale.intent.action.EDIT_SETTING" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".ActivityConfigUsageAckTaskerAction"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="CarryBox 标记已同步">
             <intent-filter>
                 <action android:name="com.twofortyfouram.locale.intent.action.EDIT_SETTING" />
             </intent-filter>
@@ -94,16 +125,34 @@
             </intent-filter>
             <meta-data
                 android:name="android.accessibilityservice"
-                android:resource="@xml/accessibility_service_config" />
+                android:resource="@xml/usage_accessibility_service_config" />
         </service>
 
-        <activity android:name=".AppPermissionSettingsActivity" />
-        <activity android:name=".DynamicButtonActivity" />
+        <service
+            android:name=".monitor.UsagePushJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <receiver
+            android:name=".monitor.UsageBootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <activity
+            android:name=".AppPermissionSettingsActivity"
+            android:exported="false" />
+        <activity
+            android:name=".DynamicButtonActivity"
+            android:exported="false" />
 
         <service
             android:name=".UsageStatsService"
             android:enabled="true"
-            android:exported="true"></service>
+            android:exported="false" />
         <service
             android:name=".KeyEventRunAccessibilityService"
             android:exported="true"

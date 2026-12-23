@@ -1,12 +1,17 @@
 package com.alan.carrybox
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.Bundle
 import android.os.IBinder
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.alan.carrybox.monitor.TaskerAuthManager
 import com.google.gson.Gson
 import com.joaomgcd.taskerpluginlibrary.action.TaskerPluginRunnerAction
 import com.joaomgcd.taskerpluginlibrary.config.TaskerPluginConfig
@@ -16,19 +21,18 @@ import com.joaomgcd.taskerpluginlibrary.input.TaskerInputField
 import com.joaomgcd.taskerpluginlibrary.input.TaskerInputRoot
 import com.joaomgcd.taskerpluginlibrary.output.TaskerOutputObject
 import com.joaomgcd.taskerpluginlibrary.output.TaskerOutputVariable
+import com.joaomgcd.taskerpluginlibrary.runner.TaskerPluginResult
+import com.joaomgcd.taskerpluginlibrary.runner.TaskerPluginResultErrorWithOutput
 import com.joaomgcd.taskerpluginlibrary.runner.TaskerPluginResultSucess
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-
 
 /**
- * tools of a Tasker plugin to query usage.
+ * Tasker plugin action to query today's UsageStats with Tasker access key authentication.
  */
 
 // 输入定义类
 @TaskerInputRoot
 class UsageTaskerInput @JvmOverloads constructor(
-    @field:TaskerInputField("input", labelResIdName = "input") var input: String? = null
+    @field:TaskerInputField("input", labelResIdName = "tasker_in_access_key") var input: String? = null
 )
 
 // 输出定义类
@@ -36,8 +40,8 @@ class UsageTaskerInput @JvmOverloads constructor(
 class UsageTaskerOutput(
     @get:TaskerOutputVariable(
         "result",
-        labelResIdName = "result label",
-        htmlLabelResIdName = "result htmlLabel"
+        labelResIdName = "tasker_out_usage_result",
+        htmlLabelResIdName = "tasker_out_usage_result_html"
     ) var result: String?
 )
 
@@ -51,6 +55,7 @@ class UsageTaskerHelper(config: TaskerPluginConfig<UsageTaskerInput>) :
 
 // 执行类
 class UsageTaskerRunner : TaskerPluginRunnerAction<UsageTaskerInput, UsageTaskerOutput>() {
+    @Volatile
     private var usageStatsService: UsageStatsService? = null
 
     // ServiceConnection to interact with UsageStatsService
@@ -68,15 +73,23 @@ class UsageTaskerRunner : TaskerPluginRunnerAction<UsageTaskerInput, UsageTasker
     override fun run(
         context: Context,
         input: TaskerInput<UsageTaskerInput>
-    ): TaskerPluginResultSucess<UsageTaskerOutput> {
+    ): TaskerPluginResult<UsageTaskerOutput> {
+        if (!TaskerAuthManager.verifyRequest(context, input.regular.input)) {
+            return TaskerPluginResultErrorWithOutput(
+                401,
+                "未授权：请在 CarryBox 启用 Tasker 鉴权查询并传入有效访问密钥"
+            )
+        }
 
-        // Bind to the service
         val intent = Intent(context, UsageStatsService::class.java)
-        context.bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
-        try {
-            // Wait for up to 5 seconds, checking every 100ms
-            val maxWaitTimeMs = 5000 // Total wait time
-            val intervalMs = 100 // Check every 100 milliseconds
+        val bound = context.bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
+        if (!bound) {
+            return TaskerPluginResultErrorWithOutput(500, "无法绑定 UsageStatsService")
+        }
+
+        return try {
+            val maxWaitTimeMs = 5000
+            val intervalMs = 100
             var waitedTime = 0
 
             while (usageStatsService == null && waitedTime < maxWaitTimeMs) {
@@ -84,24 +97,22 @@ class UsageTaskerRunner : TaskerPluginRunnerAction<UsageTaskerInput, UsageTasker
                 waitedTime += intervalMs
             }
 
-            return if (usageStatsService != null) {
-                // Service is connected, proceed with the operation
+            if (usageStatsService != null) {
                 val appUsageList = usageStatsService?.queryTodayUsage() ?: emptyList()
                 val json = Gson().toJson(appUsageList)
-
-                // Unbind the service
-                context.unbindService(serviceConnection)
-
                 TaskerPluginResultSucess(UsageTaskerOutput(json))
             } else {
-                // Timeout occurred
-                context.unbindService(serviceConnection)
-                TaskerPluginResultSucess(UsageTaskerOutput("Service binding timed out"))
+                TaskerPluginResultErrorWithOutput(504, "Service binding timed out")
             }
         } catch (e: InterruptedException) {
-            e.printStackTrace()
-            context.unbindService(serviceConnection)
-            return TaskerPluginResultSucess(UsageTaskerOutput("Service binding interrupted"))
+            Thread.currentThread().interrupt()
+            TaskerPluginResultErrorWithOutput(500, "Service binding interrupted")
+        } finally {
+            try {
+                context.unbindService(serviceConnection)
+            } catch (_: Exception) {
+                // Ignore if already unbound
+            }
         }
     }
 }
@@ -111,19 +122,49 @@ class ActivityConfigUsageTaskerAction : Activity(), TaskerPluginConfig<UsageTask
 
     override val context: Context
         get() = applicationContext
-    private lateinit var taskerHelper: UsageTaskerHelper
+
+    private val taskerHelper by lazy { UsageTaskerHelper(this) }
+    private var configuredKey: String = ""
 
     override val inputForTasker: TaskerInput<UsageTaskerInput>
-        get() = TaskerInput(UsageTaskerInput(""))
+        get() = TaskerInput(UsageTaskerInput(configuredKey))
 
     override fun assignFromInput(input: TaskerInput<UsageTaskerInput>) {
-        input.regular.input?.let { saveToSharedPreferences(context, "input", it) }
+        configuredKey = input.regular.input?.trim().orEmpty()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        taskerHelper =  UsageTaskerHelper(this)
-        taskerHelper.finishForTasker()
-    }
+        taskerHelper.onCreate()
 
+        val density = resources.displayMetrics.density
+        val pad = (16 * density).toInt()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+        }
+        val label = TextView(this).apply {
+            text = "请输入 CarryBox Tasker 访问密钥（支持 Tasker 变量如 %CARRYBOX_KEY）"
+        }
+        val keyInput = EditText(this).apply {
+            hint = "在 CarryBox 前台监控设置页生成"
+            setText(configuredKey)
+        }
+        container.addView(label)
+        container.addView(keyInput)
+
+        AlertDialog.Builder(this)
+            .setTitle("Query Usage 鉴权配置")
+            .setView(container)
+            .setCancelable(false)
+            .setPositiveButton("保存") { _, _ ->
+                configuredKey = keyInput.text.toString().trim()
+                taskerHelper.finishForTasker()
+            }
+            .setNegativeButton("取消") { _, _ ->
+                setResult(RESULT_CANCELED)
+                finish()
+            }
+            .show()
+    }
 }

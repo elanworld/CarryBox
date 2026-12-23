@@ -1,4 +1,35 @@
 <resources>
     <string name="app_name">CarryBox</string>
     <string name="permission">权限</string>
+    <string name="monitor_settings_entry">前台监控与同步设置</string>
+    <string name="usage_accessibility_service_description">仅在您主动开启后，用于记录本人设备当前前台应用名称、包名及脱敏后的粗略页面标题到本地存储，不采集密码、输入内容或消息正文。</string>
+
+    <!-- Tasker Input Labels -->
+    <string name="tasker_in_mode">查询模式 (mode)</string>
+    <string name="tasker_in_limit">返回条数上限 (limit)</string>
+    <string name="tasker_in_mark_synced">读取后立即标记已同步 (markSynced)</string>
+    <string name="tasker_in_ack_up_to_id">确认同步截止 ID (ackUpToId)</string>
+    <string name="tasker_in_access_key">CarryBox Tasker 访问密钥 (accessKey)</string>
+
+    <!-- Tasker Output Variable Labels -->
+    <string name="tasker_out_cb_json">完整 JSON 响应</string>
+    <string name="tasker_out_cb_json_html"><b>完整 JSON 响应</b>（含最新快照、未同步记录与游标信息）</string>
+    <string name="tasker_out_cb_latest_package">最新前台应用包名</string>
+    <string name="tasker_out_cb_latest_package_html"><b>最新前台应用包名</b></string>
+    <string name="tasker_out_cb_latest_app">最新前台应用名称</string>
+    <string name="tasker_out_cb_latest_app_html"><b>最新前台应用名称</b></string>
+    <string name="tasker_out_cb_latest_title">最新粗略页面标题</string>
+    <string name="tasker_out_cb_latest_title_html"><b>最新粗略页面标题</b>（已脱敏）</string>
+    <string name="tasker_out_cb_latest_ts">最新记录时间戳 (ms)</string>
+    <string name="tasker_out_cb_latest_ts_html"><b>最新记录时间戳</b>（毫秒）</string>
+    <string name="tasker_out_cb_records_json">未同步记录 JSON 数组</string>
+    <string name="tasker_out_cb_records_json_html"><b>未同步记录 JSON 数组</b></string>
+    <string name="tasker_out_cb_pending_count">剩余未同步记录数</string>
+    <string name="tasker_out_cb_pending_count_html"><b>剩余未同步记录数</b></string>
+    <string name="tasker_out_cb_max_id">本批最大记录 ID</string>
+    <string name="tasker_out_cb_max_id_html"><b>本批最大记录 ID</b>（用于 ack 模式标记已同步）</string>
+    <string name="tasker_out_cb_cursor_id">Tasker 当前同步游标 ID</string>
+    <string name="tasker_out_cb_cursor_id_html"><b>Tasker 当前同步游标 ID</b></string>
+    <string name="tasker_out_usage_result">使用统计 JSON</string>
+    <string name="tasker_out_usage_result_html"><b>今日使用统计 JSON</b></string>
 </resources>

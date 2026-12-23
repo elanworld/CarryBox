@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!--
+        PushPolicy enforces HTTPS by default and rejects HTTP unless the device owner explicitly
+        opts into LAN HTTP in Push Settings. Allowing cleartext at the transport config level
+        ensures explicit LAN HTTP opt-in works on Android 9+.
+    -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
