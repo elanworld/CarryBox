@@ -1,0 +1,757 @@
+diff --git a/app/src/main/java/com/alan/carrybox/MainActivity.java b/app/src/main/java/com/alan/carrybox/MainActivity.java
+index 8accc83..ce6242c 100644
+--- a/app/src/main/java/com/alan/carrybox/MainActivity.java
++++ b/app/src/main/java/com/alan/carrybox/MainActivity.java
+@@ -76,7 +76,7 @@ public class MainActivity extends AppCompatActivity {
+     }
+ 
+     private void refreshStatusSummary() {
+-        if (statusTextView == null) return;
++        if (statusTextView == null || isFinishing() || isDestroyed() || statusExecutor.isShutdown()) return;
+         statusExecutor.execute(() -> {
+             MonitorConfig monitorConfig = MonitorConfigStore.INSTANCE.getMonitorConfig(getApplicationContext());
+             PushConfig pushConfig = MonitorConfigStore.INSTANCE.getPushConfig(getApplicationContext());
+@@ -106,7 +106,7 @@ public class MainActivity extends AppCompatActivity {
+ 
+             final String text = sb.toString();
+             runOnUiThread(() -> {
+-                if (statusTextView != null) {
++                if (!isFinishing() && !isDestroyed() && statusTextView != null) {
+                     statusTextView.setText(text);
+                 }
+             });
+diff --git a/app/src/main/java/com/alan/carrybox/UsageAccessibilityService.kt b/app/src/main/java/com/alan/carrybox/UsageAccessibilityService.kt
+index c119137..68bf9d0 100644
+--- a/app/src/main/java/com/alan/carrybox/UsageAccessibilityService.kt
++++ b/app/src/main/java/com/alan/carrybox/UsageAccessibilityService.kt
+@@ -23,6 +23,8 @@ import java.util.concurrent.Executors
+ class UsageAccessibilityService : AccessibilityService() {
+ 
+     private val recordFilter = UsageRecordFilter()
++    @Volatile
++    private var observedClearGeneration: Long = 0L
+     private val ioExecutor = Executors.newSingleThreadExecutor { runnable ->
+         Thread(runnable, "carrybox-usage-recorder").apply { isDaemon = true }
+     }
+@@ -32,9 +34,11 @@ class UsageAccessibilityService : AccessibilityService() {
+         val appContext = applicationContext
+         ioExecutor.execute {
+             try {
+-                val latest = UsageRepository.getInstance(appContext).getLatestSnapshot()
++                val repo = UsageRepository.getInstance(appContext)
++                observedClearGeneration = repo.getClearGeneration()
++                val latest = repo.getLatestSnapshot()
+                 if (latest != null) {
+-                    recordFilter.seedFromSnapshot(
++                    recordFilter.seedFromSnapshotIfEmpty(
+                         latest.packageName,
+                         latest.pageTitle,
+                         latest.timestampMs
+@@ -87,7 +91,13 @@ class UsageAccessibilityService : AccessibilityService() {
+         }
+ 
+         val coarseTitle = try {
+-            SafeWindowTitleExtractor.extractCoarseTitle(event, rootNode, packageName)
++            val rootPkg = rootNode?.packageName?.toString()?.trim()
++            val rootMatchesPackage = rootPkg.isNullOrEmpty() || rootPkg == packageName
++            if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && !rootMatchesPackage) {
++                return
++            }
++            val safeRoot = if (rootMatchesPackage) rootNode else null
++            SafeWindowTitleExtractor.extractCoarseTitle(event, safeRoot, packageName)
+         } finally {
+             if (rootNode != null && android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) {
+                 @Suppress("DEPRECATION")
+@@ -95,6 +105,12 @@ class UsageAccessibilityService : AccessibilityService() {
+             }
+         }
+ 
++        val currentClearGen = UsageRepository.getInstance(appContext).getClearGeneration()
++        if (currentClearGen != observedClearGeneration) {
++            observedClearGeneration = currentClearGen
++            recordFilter.reset()
++        }
++
+         val nowMs = System.currentTimeMillis()
+         if (!recordFilter.shouldRecord(packageName, coarseTitle, nowMs, config)) {
+             return
+diff --git a/app/src/main/java/com/alan/carrybox/UsageAckTaskerAction.kt b/app/src/main/java/com/alan/carrybox/UsageAckTaskerAction.kt
+index 8635ff3..e28a9ce 100644
+--- a/app/src/main/java/com/alan/carrybox/UsageAckTaskerAction.kt
++++ b/app/src/main/java/com/alan/carrybox/UsageAckTaskerAction.kt
+@@ -103,28 +103,35 @@ class UsageAckTaskerRunner :
+             )
+         }
+ 
+-        val repo = UsageRepository.getInstance(context)
+-        val newCursorId = repo.advanceCursorSuccess(
+-            UsageDatabaseHelper.CURSOR_TASKER,
+-            ackUpToId,
+-            System.currentTimeMillis()
+-        )
+-        val remaining = repo.countPendingRecords(UsageDatabaseHelper.CURSOR_TASKER)
++        return try {
++            val repo = UsageRepository.getInstance(context)
++            val newCursorId = repo.advanceCursorSuccess(
++                UsageDatabaseHelper.CURSOR_TASKER,
++                ackUpToId,
++                System.currentTimeMillis()
++            )
++            val remaining = repo.countPendingRecords(UsageDatabaseHelper.CURSOR_TASKER)
+ 
+-        val envelope = UsageAckResponseEnvelope(
+-            ok = true,
+-            ackedUpToId = ackUpToId,
+-            taskerCursorId = newCursorId,
+-            pendingCount = remaining
+-        )
++            val envelope = UsageAckResponseEnvelope(
++                ok = true,
++                ackedUpToId = ackUpToId,
++                taskerCursorId = newCursorId,
++                pendingCount = remaining
++            )
+ 
+-        return TaskerPluginResultSucess(
+-            UsageAckTaskerOutput(
+-                json = gson.toJson(envelope),
+-                cursorId = newCursorId.toString(),
+-                pendingCount = remaining.toString()
++            TaskerPluginResultSucess(
++                UsageAckTaskerOutput(
++                    json = gson.toJson(envelope),
++                    cursorId = newCursorId.toString(),
++                    pendingCount = remaining.toString()
++                )
+             )
+-        )
++        } catch (e: Exception) {
++            TaskerPluginResultErrorWithOutput(
++                500,
++                "更新同步游标失败: ${e.javaClass.simpleName}"
++            )
++        }
+     }
+ }
+ 
+diff --git a/app/src/main/java/com/alan/carrybox/UsageMonitorSettingsActivity.kt b/app/src/main/java/com/alan/carrybox/UsageMonitorSettingsActivity.kt
+index 6be74a4..1059b00 100644
+--- a/app/src/main/java/com/alan/carrybox/UsageMonitorSettingsActivity.kt
++++ b/app/src/main/java/com/alan/carrybox/UsageMonitorSettingsActivity.kt
+@@ -2,10 +2,13 @@ package com.alan.carrybox
+ 
+ import android.accessibilityservice.AccessibilityServiceInfo
+ import android.content.ClipData
++import android.content.ClipDescription
+ import android.content.ClipboardManager
+ import android.content.Context
+ import android.content.Intent
++import android.os.Build
+ import android.os.Bundle
++import android.os.PersistableBundle
+ import android.provider.Settings
+ import android.view.View
+ import android.view.accessibility.AccessibilityEvent
+@@ -206,9 +209,9 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
+             etMaxRecords.setText(config.maxRecords.toString())
+             etRetentionDays.setText(config.retentionDays.toString())
+ 
+-            bgExecutor.execute {
++            runInBackground {
+                 UsageRepository.getInstance(applicationContext).pruneOldRecords(config)
+-                runOnUiThread {
++                runOnUiIfAlive {
+                     showToast("监控参数已保存并应用清理上限")
+                     refreshLiveStatus()
+                 }
+@@ -225,9 +228,9 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
+                 .setTitle("清空本地历史队列")
+                 .setMessage("确定删除本地 SQLite 中全部前台记录并重置游标吗？此操作不可撤销。")
+                 .setPositiveButton("确定清空") { _, _ ->
+-                    bgExecutor.execute {
++                    runInBackground {
+                         UsageRepository.getInstance(applicationContext).clearAllRecords()
+-                        runOnUiThread {
++                        runOnUiIfAlive {
+                             showToast("已清空本地历史记录")
+                             refreshLiveStatus()
+                         }
+@@ -267,10 +270,10 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
+         }
+ 
+         btnResetTaskerCursor.setOnClickListener {
+-            bgExecutor.execute {
++            runInBackground {
+                 UsageRepository.getInstance(applicationContext)
+                     .resetCursor(UsageDatabaseHelper.CURSOR_TASKER)
+-                runOnUiThread {
++                runOnUiIfAlive {
+                     showToast("Tasker 同步游标已重置为 0")
+                     refreshLiveStatus()
+                 }
+@@ -305,7 +308,7 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
+             btnPushNow.isEnabled = false
+             showToast("正在后台执行推送...")
+             UsagePushManager.pushNowAsync(this, allowWhenDisabled = true) { result ->
+-                runOnUiThread {
++                runOnUiIfAlive {
+                     btnPushNow.isEnabled = true
+                     showToast(result.message)
+                     refreshLiveStatus()
+@@ -321,10 +324,10 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
+         }
+ 
+         btnResetPushCursor.setOnClickListener {
+-            bgExecutor.execute {
++            runInBackground {
+                 UsageRepository.getInstance(applicationContext)
+                     .resetCursor(UsageDatabaseHelper.CURSOR_SERVER_PUSH)
+-                runOnUiThread {
++                runOnUiIfAlive {
+                     showToast("主动推送游标已重置为 0")
+                     refreshLiveStatus()
+                 }
+@@ -374,8 +377,14 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
+         etPushHeaderName.setText(candidateConfig.authHeaderName)
+ 
+         UsagePushManager.syncSchedule(this)
++        runInBackground {
++            UsageRepository.getInstance(applicationContext)
++                .clearCursorFailures(UsageDatabaseHelper.CURSOR_SERVER_PUSH)
++            runOnUiIfAlive {
++                refreshLiveStatus()
++            }
++        }
+         showToast("推送配置已保存")
+-        refreshLiveStatus()
+         return true
+     }
+ 
+@@ -402,7 +411,7 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
+             "Token 状态：未配置"
+         }
+ 
+-        bgExecutor.execute {
++        runInBackground {
+             val summary = UsageRepository.getInstance(applicationContext).getStorageSummary()
+             val storageText = buildString {
+                 append("本地记录总数：").append(summary.totalRecords).append(" 条\n")
+@@ -430,13 +439,31 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
+                 }
+             }
+ 
+-            runOnUiThread {
++            runOnUiIfAlive {
+                 tvStorageStatus.text = storageText
+                 tvPushStatus.text = pushText
+             }
+         }
+     }
+ 
++    private fun runInBackground(task: () -> Unit) {
++        if (isFinishing || isDestroyed || bgExecutor.isShutdown) return
++        try {
++            bgExecutor.execute(task)
++        } catch (_: Exception) {
++            // Activity is tearing down
++        }
++    }
++
++    private fun runOnUiIfAlive(action: () -> Unit) {
++        if (isFinishing || isDestroyed) return
++        runOnUiThread {
++            if (!isFinishing && !isDestroyed) {
++                action()
++            }
++        }
++    }
++
+     private fun isUsageAccessibilityEnabled(): Boolean {
+         val manager = getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+             ?: return false
+@@ -450,7 +477,13 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
+ 
+     private fun copyTextToClipboard(label: String, text: String) {
+         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+-        clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
++        val clip = ClipData.newPlainText(label, text)
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
++            clip.description.extras = PersistableBundle().apply {
++                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
++            }
++        }
++        clipboard.setPrimaryClip(clip)
+     }
+ 
+     private fun showToast(message: String) {
+diff --git a/app/src/main/java/com/alan/carrybox/UsageQueueTaskerAction.kt b/app/src/main/java/com/alan/carrybox/UsageQueueTaskerAction.kt
+index 7cfea9e..4d33277 100644
+--- a/app/src/main/java/com/alan/carrybox/UsageQueueTaskerAction.kt
++++ b/app/src/main/java/com/alan/carrybox/UsageQueueTaskerAction.kt
+@@ -176,91 +176,101 @@ class UsageQueueTaskerRunner :
+             )
+         }
+ 
+-        val repo = UsageRepository.getInstance(context)
+-        val mode = UsageQueueMode.normalize(input.regular.mode)
+-        val limit = input.regular.limit?.trim()?.toIntOrNull()?.coerceIn(1, 200) ?: 50
+-        val autoAck = parseBooleanFlag(input.regular.markSynced)
+-        val explicitAckId = input.regular.ackUpToId?.trim()?.toLongOrNull()
+-
+-        var markedSynced = false
+-        var records: List<UsageRecord> = emptyList()
+-        var maxRecordId = 0L
+-
+-        when (mode) {
+-            UsageQueueMode.ACK -> {
+-                if (explicitAckId == null || explicitAckId <= 0L) {
+-                    return TaskerPluginResultErrorWithOutput(
+-                        400,
+-                        "ack 模式需要提供大于 0 的 ackUpToId（例如上一动作返回的 %cb_max_id）"
+-                    )
+-                }
+-                repo.advanceCursorSuccess(
+-                    UsageDatabaseHelper.CURSOR_TASKER,
+-                    explicitAckId,
+-                    System.currentTimeMillis()
+-                )
+-                markedSynced = true
+-                maxRecordId = explicitAckId
+-            }
+-
+-            UsageQueueMode.LATEST -> {
+-                if (explicitAckId != null && explicitAckId > 0L) {
++        return try {
++            val repo = UsageRepository.getInstance(context)
++            val mode = UsageQueueMode.normalize(input.regular.mode)
++            val limit = input.regular.limit?.trim()?.toIntOrNull()?.coerceIn(1, 200) ?: 50
++            val autoAck = parseBooleanFlag(input.regular.markSynced)
++            val explicitAckId = input.regular.ackUpToId?.trim()?.toLongOrNull()
++
++            var markedSynced = false
++            var records: List<UsageRecord> = emptyList()
++            var maxRecordId = 0L
++
++            when (mode) {
++                UsageQueueMode.ACK -> {
++                    if (explicitAckId == null || explicitAckId <= 0L) {
++                        return TaskerPluginResultErrorWithOutput(
++                            400,
++                            "ack 模式需要提供大于 0 的 ackUpToId（例如上一动作返回的 %cb_max_id）"
++                        )
++                    }
+                     repo.advanceCursorSuccess(
+                         UsageDatabaseHelper.CURSOR_TASKER,
+                         explicitAckId,
+                         System.currentTimeMillis()
+                     )
+                     markedSynced = true
++                    maxRecordId = explicitAckId
+                 }
+-            }
+ 
+-            UsageQueueMode.PENDING, UsageQueueMode.LATEST_AND_PENDING -> {
+-                records = repo.getPendingRecords(UsageDatabaseHelper.CURSOR_TASKER, limit)
+-                maxRecordId = records.lastOrNull()?.id ?: 0L
+-                val targetAckId = when {
+-                    explicitAckId != null && explicitAckId > 0L -> explicitAckId
+-                    autoAck && maxRecordId > 0L -> maxRecordId
+-                    else -> null
++                UsageQueueMode.LATEST -> {
++                    if (explicitAckId != null && explicitAckId > 0L) {
++                        repo.advanceCursorSuccess(
++                            UsageDatabaseHelper.CURSOR_TASKER,
++                            explicitAckId,
++                            System.currentTimeMillis()
++                        )
++                        markedSynced = true
++                    }
+                 }
+-                if (targetAckId != null) {
+-                    repo.advanceCursorSuccess(
+-                        UsageDatabaseHelper.CURSOR_TASKER,
+-                        targetAckId,
+-                        System.currentTimeMillis()
+-                    )
+-                    markedSynced = true
++
++                UsageQueueMode.PENDING, UsageQueueMode.LATEST_AND_PENDING -> {
++                    if (explicitAckId != null && explicitAckId > 0L) {
++                        repo.advanceCursorSuccess(
++                            UsageDatabaseHelper.CURSOR_TASKER,
++                            explicitAckId,
++                            System.currentTimeMillis()
++                        )
++                        markedSynced = true
++                    }
++                    records = repo.getPendingRecords(UsageDatabaseHelper.CURSOR_TASKER, limit)
++                    maxRecordId = records.lastOrNull()?.id ?: 0L
++                    if (autoAck && maxRecordId > 0L) {
++                        repo.advanceCursorSuccess(
++                            UsageDatabaseHelper.CURSOR_TASKER,
++                            maxRecordId,
++                            System.currentTimeMillis()
++                        )
++                        markedSynced = true
++                    }
+                 }
+             }
+-        }
+ 
+-        val latest = repo.getLatestSnapshot()
+-        val cursorAfter = repo.getCursorStatus(UsageDatabaseHelper.CURSOR_TASKER).lastSyncedId
+-        val remainingPending = repo.countPendingRecords(UsageDatabaseHelper.CURSOR_TASKER)
+-
+-        val envelope = UsageQueueResponseEnvelope(
+-            ok = true,
+-            mode = mode,
+-            latest = latest,
+-            pendingCount = remainingPending,
+-            returnedCount = records.size,
+-            maxRecordId = maxRecordId,
+-            taskerCursorId = cursorAfter,
+-            markedSynced = markedSynced,
+-            records = records
+-        )
++            val latest = repo.getLatestSnapshot()
++            val cursorAfter = repo.getCursorStatus(UsageDatabaseHelper.CURSOR_TASKER).lastSyncedId
++            val remainingPending = repo.countPendingRecords(UsageDatabaseHelper.CURSOR_TASKER)
++
++            val envelope = UsageQueueResponseEnvelope(
++                ok = true,
++                mode = mode,
++                latest = latest,
++                pendingCount = remainingPending,
++                returnedCount = records.size,
++                maxRecordId = maxRecordId,
++                taskerCursorId = cursorAfter,
++                markedSynced = markedSynced,
++                records = records
++            )
+ 
+-        val output = UsageQueueTaskerOutput(
+-            json = gson.toJson(envelope),
+-            latestPackage = latest?.packageName ?: "",
+-            latestApp = latest?.appName ?: "",
+-            latestTitle = latest?.pageTitle ?: "",
+-            latestTs = latest?.timestampMs?.toString() ?: "0",
+-            recordsJson = gson.toJson(records),
+-            pendingCount = remainingPending.toString(),
+-            maxId = maxRecordId.toString(),
+-            cursorId = cursorAfter.toString()
+-        )
+-        return TaskerPluginResultSucess(output)
++            val output = UsageQueueTaskerOutput(
++                json = gson.toJson(envelope),
++                latestPackage = latest?.packageName ?: "",
++                latestApp = latest?.appName ?: "",
++                latestTitle = latest?.pageTitle ?: "",
++                latestTs = latest?.timestampMs?.toString() ?: "0",
++                recordsJson = gson.toJson(records),
++                pendingCount = remainingPending.toString(),
++                maxId = maxRecordId.toString(),
++                cursorId = cursorAfter.toString()
++            )
++            TaskerPluginResultSucess(output)
++        } catch (e: Exception) {
++            TaskerPluginResultErrorWithOutput(
++                500,
++                "读取本地使用记录失败: ${e.javaClass.simpleName}"
++            )
++        }
+     }
+ 
+     private fun parseBooleanFlag(raw: String?): Boolean {
+diff --git a/app/src/main/java/com/alan/carrybox/monitor/PushPolicy.kt b/app/src/main/java/com/alan/carrybox/monitor/PushPolicy.kt
+index 5a026ce..2d03f59 100644
+--- a/app/src/main/java/com/alan/carrybox/monitor/PushPolicy.kt
++++ b/app/src/main/java/com/alan/carrybox/monitor/PushPolicy.kt
+@@ -101,16 +101,15 @@ object PushPolicy {
+     }
+ 
+     /**
+-     * Checks whether an automatic scheduled push should be skipped because the minimum
+-     * reporting interval (or failure backoff window) has not elapsed yet.
++     * Returns remaining milliseconds before the next automatic push is allowed (0 if ready now).
+      */
+-    fun shouldThrottleAutoPush(
++    fun remainingAutoPushDelayMs(
+         nowMs: Long,
+         intervalSeconds: Int,
+         cursor: CursorStatus
+-    ): Boolean {
++    ): Long {
+         val lastEventMs = maxOf(cursor.lastSuccessMs, cursor.lastAttemptMs)
+-        if (lastEventMs <= 0L || nowMs < lastEventMs) return false
++        if (lastEventMs <= 0L || nowMs < lastEventMs) return 0L
+         val requiredDelayMs = if (cursor.consecutiveFailures > 0) {
+             computeBackoffDelayMs(intervalSeconds, cursor.consecutiveFailures)
+         } else {
+@@ -119,7 +118,20 @@ object PushPolicy {
+                 PushConfig.MAX_INTERVAL_SECONDS
+             ) * 1_000L
+         }
+-        return (nowMs - lastEventMs) < requiredDelayMs
++        val elapsed = nowMs - lastEventMs
++        return if (elapsed < requiredDelayMs) requiredDelayMs - elapsed else 0L
++    }
++
++    /**
++     * Checks whether an automatic scheduled push should be skipped because the minimum
++     * reporting interval (or failure backoff window) has not elapsed yet.
++     */
++    fun shouldThrottleAutoPush(
++        nowMs: Long,
++        intervalSeconds: Int,
++        cursor: CursorStatus
++    ): Boolean {
++        return remainingAutoPushDelayMs(nowMs, intervalSeconds, cursor) > 0L
+     }
+ 
+     /**
+diff --git a/app/src/main/java/com/alan/carrybox/monitor/UsagePushJobService.kt b/app/src/main/java/com/alan/carrybox/monitor/UsagePushJobService.kt
+index 319e841..36a2091 100644
+--- a/app/src/main/java/com/alan/carrybox/monitor/UsagePushJobService.kt
++++ b/app/src/main/java/com/alan/carrybox/monitor/UsagePushJobService.kt
+@@ -15,9 +15,15 @@ class UsagePushJobService : JobService() {
+             return false
+         }
+ 
+-        UsagePushManager.pushNowAsync(applicationContext, allowWhenDisabled = false) { result ->
+-            val needsReschedule = !result.success && !result.skippedBecauseEmpty
+-            jobFinished(params, needsReschedule)
++        val isRetryOrBacklogJob = params?.jobId == UsagePushManager.JOB_ID_RETRY
++        UsagePushManager.pushNowAsync(
++            context = applicationContext,
++            allowWhenDisabled = false,
++            bypassIntervalThrottle = isRetryOrBacklogJob
++        ) {
++            // UsagePushManager explicitly schedules JOB_ID_RETRY with PushPolicy exponential backoff
++            // on failure or backlog continuation, so do not ask JobScheduler to double-reschedule.
++            jobFinished(params, false)
+         }
+         return true
+     }
+diff --git a/app/src/main/java/com/alan/carrybox/monitor/UsagePushManager.kt b/app/src/main/java/com/alan/carrybox/monitor/UsagePushManager.kt
+index b9ee593..36a5834 100644
+--- a/app/src/main/java/com/alan/carrybox/monitor/UsagePushManager.kt
++++ b/app/src/main/java/com/alan/carrybox/monitor/UsagePushManager.kt
+@@ -18,8 +18,8 @@ import java.util.concurrent.atomic.AtomicBoolean
+  */
+ object UsagePushManager {
+ 
+-    private const val JOB_ID_RETRY = 4201
+-    private const val JOB_ID_PERIODIC = 4202
++    internal const val JOB_ID_RETRY = 4201
++    internal const val JOB_ID_PERIODIC = 4202
+     private const val MAX_BATCHES_PER_RUN = 5
+ 
+     private val inFlight = AtomicBoolean(false)
+@@ -100,11 +100,16 @@ object UsagePushManager {
+     fun pushNowAsync(
+         context: Context,
+         allowWhenDisabled: Boolean = false,
++        bypassIntervalThrottle: Boolean = false,
+         onComplete: ((PushAttemptResult) -> Unit)? = null
+     ) {
+         val appContext = context.applicationContext
+         workerExecutor.execute {
+-            val result = pushPendingSync(appContext, allowWhenDisabled = allowWhenDisabled)
++            val result = pushPendingSync(
++                context = appContext,
++                allowWhenDisabled = allowWhenDisabled,
++                bypassIntervalThrottle = bypassIntervalThrottle
++            )
+             onComplete?.invoke(result)
+         }
+     }
+@@ -118,7 +123,8 @@ object UsagePushManager {
+      */
+     fun pushPendingSync(
+         context: Context,
+-        allowWhenDisabled: Boolean = false
++        allowWhenDisabled: Boolean = false,
++        bypassIntervalThrottle: Boolean = false
+     ): PushAttemptResult {
+         val appContext = context.applicationContext
+         val repo = UsageRepository.getInstance(appContext)
+@@ -135,17 +141,30 @@ object UsagePushManager {
+             )
+         }
+ 
+-        if (!allowWhenDisabled &&
+-            PushPolicy.shouldThrottleAutoPush(System.currentTimeMillis(), config.intervalSeconds, currentCursor)
+-        ) {
+-            return PushAttemptResult(
+-                success = true,
+-                pushedCount = 0,
+-                newCursorId = currentCursor.lastSyncedId,
+-                httpStatusCode = null,
+-                message = "未达到最小上报间隔，跳过本次自动推送",
+-                skippedBecauseEmpty = true
+-            )
++        if (!allowWhenDisabled) {
++            val shouldCheckThrottle = !bypassIntervalThrottle || currentCursor.consecutiveFailures > 0
++            if (shouldCheckThrottle) {
++                val remainingDelayMs = PushPolicy.remainingAutoPushDelayMs(
++                    System.currentTimeMillis(),
++                    config.intervalSeconds,
++                    currentCursor
++                )
++                if (remainingDelayMs > 0L) {
++                    if (currentCursor.consecutiveFailures > 0 &&
++                        repo.countPendingRecords(UsageDatabaseHelper.CURSOR_SERVER_PUSH) > 0L
++                    ) {
++                        scheduleRetryJob(appContext, remainingDelayMs)
++                    }
++                    return PushAttemptResult(
++                        success = true,
++                        pushedCount = 0,
++                        newCursorId = currentCursor.lastSyncedId,
++                        httpStatusCode = null,
++                        message = "未达到最小上报间隔，跳过本次自动推送",
++                        skippedBecauseEmpty = true
++                    )
++                }
++            }
+         }
+ 
+         if (!inFlight.compareAndSet(false, true)) {
+@@ -307,6 +326,14 @@ object UsagePushManager {
+             900_000L
+         }
+         val periodMs = maxOf(intervalSeconds * 1_000L, minPeriodMs)
++        val existing = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
++            scheduler.getPendingJob(JOB_ID_PERIODIC)
++        } else {
++            scheduler.allPendingJobs.firstOrNull { it.id == JOB_ID_PERIODIC }
++        }
++        if (existing != null && existing.intervalMillis == periodMs) {
++            return
++        }
+         val component = ComponentName(context, UsagePushJobService::class.java)
+         val jobInfo = JobInfo.Builder(JOB_ID_PERIODIC, component)
+             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+diff --git a/app/src/main/java/com/alan/carrybox/monitor/UsageRecordFilter.kt b/app/src/main/java/com/alan/carrybox/monitor/UsageRecordFilter.kt
+index 387c426..c7d674e 100644
+--- a/app/src/main/java/com/alan/carrybox/monitor/UsageRecordFilter.kt
++++ b/app/src/main/java/com/alan/carrybox/monitor/UsageRecordFilter.kt
+@@ -25,6 +25,18 @@ class UsageRecordFilter(
+         lastRecordedAtMs = timestampMs
+     }
+ 
++    /**
++     * Seeds dedupe state from persisted snapshot only if no newer event has been recorded yet.
++     */
++    @Synchronized
++    fun seedFromSnapshotIfEmpty(packageName: String?, pageTitle: String?, timestampMs: Long) {
++        if (lastPackageName == null) {
++            lastPackageName = packageName
++            lastPageTitle = pageTitle
++            lastRecordedAtMs = timestampMs
++        }
++    }
++
+     @Synchronized
+     fun shouldRecord(
+         packageName: String,
+diff --git a/app/src/main/java/com/alan/carrybox/monitor/UsageRepository.kt b/app/src/main/java/com/alan/carrybox/monitor/UsageRepository.kt
+index 0575471..98b47ee 100644
+--- a/app/src/main/java/com/alan/carrybox/monitor/UsageRepository.kt
++++ b/app/src/main/java/com/alan/carrybox/monitor/UsageRepository.kt
+@@ -4,6 +4,7 @@ import android.content.ContentValues
+ import android.content.Context
+ import android.database.sqlite.SQLiteDatabase
+ import java.util.concurrent.atomic.AtomicInteger
++import java.util.concurrent.atomic.AtomicLong
+ 
+ /**
+  * Thread-safe repository managing local SQLite persistence for foreground usage history,
+@@ -13,6 +14,9 @@ class UsageRepository private constructor(context: Context) {
+ 
+     private val dbHelper = UsageDatabaseHelper(context.applicationContext)
+     private val writeCounter = AtomicInteger(0)
++    private val clearGeneration = AtomicLong(0L)
++
++    fun getClearGeneration(): Long = clearGeneration.get()
+ 
+     /**
+      * Inserts a new usage record and updates latest_snapshot atomically inside one transaction.
+@@ -262,6 +266,34 @@ class UsageRepository private constructor(context: Context) {
+         return getCursorStatus(cursorKey)
+     }
+ 
++    /**
++     * Clears failure backoff counters and last error for a cursor while preserving last_synced_id.
++     */
++    fun clearCursorFailures(cursorKey: String) {
++        val db = dbHelper.writableDatabase
++        db.beginTransaction()
++        try {
++            val current = getCursorStatus(cursorKey)
++            val values = ContentValues().apply {
++                put(UsageDatabaseHelper.COL_CURSOR_KEY, cursorKey)
++                put(UsageDatabaseHelper.COL_LAST_SYNCED_ID, current.lastSyncedId)
++                put(UsageDatabaseHelper.COL_LAST_ATTEMPT_MS, current.lastSuccessMs)
++                put(UsageDatabaseHelper.COL_LAST_SUCCESS_MS, current.lastSuccessMs)
++                put(UsageDatabaseHelper.COL_CONSECUTIVE_FAILURES, 0)
++                put(UsageDatabaseHelper.COL_LAST_ERROR, "")
++            }
++            db.insertWithOnConflict(
++                UsageDatabaseHelper.TABLE_CURSORS,
++                null,
++                values,
++                SQLiteDatabase.CONFLICT_REPLACE
++            )
++            db.setTransactionSuccessful()
++        } finally {
++            db.endTransaction()
++        }
++    }
++
+     /**
+      * Resets a consumer's sync cursor back to 0 so all retained local records become pending again.
+      */
+@@ -347,6 +379,7 @@ class UsageRepository private constructor(context: Context) {
+         } finally {
+             db.endTransaction()
+         }
++        clearGeneration.incrementAndGet()
+     }
+ 
+     private fun pruneInternal(db: SQLiteDatabase, config: MonitorConfig, nowMs: Long) {
+diff --git a/app/src/test/java/com/alan/carrybox/monitor/PushPolicyAndAuthTest.kt b/app/src/test/java/com/alan/carrybox/monitor/PushPolicyAndAuthTest.kt
+index f9c34ee..e9245eb 100644
+--- a/app/src/test/java/com/alan/carrybox/monitor/PushPolicyAndAuthTest.kt
++++ b/app/src/test/java/com/alan/carrybox/monitor/PushPolicyAndAuthTest.kt
+@@ -62,6 +62,8 @@ class PushPolicyAndAuthTest {
+         val failedCursor = CursorStatus("server_push", 10L, 100_000L, 50_000L, 2, "HTTP 503")
+         // 2 consecutive failures with 60s base => 120s backoff
+         assertTrue(PushPolicy.shouldThrottleAutoPush(200_000L, 60, failedCursor))
++        assertEquals(20_000L, PushPolicy.remainingAutoPushDelayMs(200_000L, 60, failedCursor))
+         assertFalse(PushPolicy.shouldThrottleAutoPush(220_000L, 60, failedCursor))
++        assertEquals(0L, PushPolicy.remainingAutoPushDelayMs(220_000L, 60, failedCursor))
+     }
+ }
+diff --git a/app/src/test/java/com/alan/carrybox/monitor/UsageRecordFilterTest.kt b/app/src/test/java/com/alan/carrybox/monitor/UsageRecordFilterTest.kt
+index 9fc9121..f98781d 100644
+--- a/app/src/test/java/com/alan/carrybox/monitor/UsageRecordFilterTest.kt
++++ b/app/src/test/java/com/alan/carrybox/monitor/UsageRecordFilterTest.kt
+@@ -59,4 +59,17 @@ class UsageRecordFilterTest {
+         val allowEmptyConfig = config.copy(filterEmptyTitle = false)
+         assertTrue(filter.shouldRecord("com.example.app", "", 3_000L, allowEmptyConfig))
+     }
++
++    @Test
++    fun seedFromSnapshotIfEmpty_doesNotOverwriteNewerEventAndResetAllowsReRecording() {
++        val filter = UsageRecordFilter()
++        assertTrue(filter.shouldRecord("com.example.live", "Live", 100_000L, config))
++        // Async startup seed from an older snapshot should not overwrite the live event
++        filter.seedFromSnapshotIfEmpty("com.example.old", "Old", 50_000L)
++        assertFalse(filter.shouldRecord("com.example.live", "Live", 105_000L, config))
++
++        // After user clears local history, reset() must allow recording the same app/title again
++        filter.reset()
++        assertTrue(filter.shouldRecord("com.example.live", "Live", 106_000L, config))
++    }
+ }
