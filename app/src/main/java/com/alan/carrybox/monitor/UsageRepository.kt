@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Thread-safe repository managing local SQLite persistence for foreground usage history,
@@ -13,6 +14,9 @@ class UsageRepository private constructor(context: Context) {
 
     private val dbHelper = UsageDatabaseHelper(context.applicationContext)
     private val writeCounter = AtomicInteger(0)
+    private val clearGeneration = AtomicLong(0L)
+
+    fun getClearGeneration(): Long = clearGeneration.get()
 
     /**
      * Inserts a new usage record and updates latest_snapshot atomically inside one transaction.
@@ -263,6 +267,34 @@ class UsageRepository private constructor(context: Context) {
     }
 
     /**
+     * Clears failure backoff counters and last error for a cursor while preserving last_synced_id.
+     */
+    fun clearCursorFailures(cursorKey: String) {
+        val db = dbHelper.writableDatabase
+        db.beginTransaction()
+        try {
+            val current = getCursorStatus(cursorKey)
+            val values = ContentValues().apply {
+                put(UsageDatabaseHelper.COL_CURSOR_KEY, cursorKey)
+                put(UsageDatabaseHelper.COL_LAST_SYNCED_ID, current.lastSyncedId)
+                put(UsageDatabaseHelper.COL_LAST_ATTEMPT_MS, current.lastSuccessMs)
+                put(UsageDatabaseHelper.COL_LAST_SUCCESS_MS, current.lastSuccessMs)
+                put(UsageDatabaseHelper.COL_CONSECUTIVE_FAILURES, 0)
+                put(UsageDatabaseHelper.COL_LAST_ERROR, "")
+            }
+            db.insertWithOnConflict(
+                UsageDatabaseHelper.TABLE_CURSORS,
+                null,
+                values,
+                SQLiteDatabase.CONFLICT_REPLACE
+            )
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /**
      * Resets a consumer's sync cursor back to 0 so all retained local records become pending again.
      */
     fun resetCursor(cursorKey: String) {
@@ -347,6 +379,7 @@ class UsageRepository private constructor(context: Context) {
         } finally {
             db.endTransaction()
         }
+        clearGeneration.incrementAndGet()
     }
 
     private fun pruneInternal(db: SQLiteDatabase, config: MonitorConfig, nowMs: Long) {

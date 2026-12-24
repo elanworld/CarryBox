@@ -25,6 +25,18 @@ class UsageRecordFilter(
         lastRecordedAtMs = timestampMs
     }
 
+    /**
+     * Seeds dedupe state from persisted snapshot only if no newer event has been recorded yet.
+     */
+    @Synchronized
+    fun seedFromSnapshotIfEmpty(packageName: String?, pageTitle: String?, timestampMs: Long) {
+        if (lastPackageName == null) {
+            lastPackageName = packageName
+            lastPageTitle = pageTitle
+            lastRecordedAtMs = timestampMs
+        }
+    }
+
     @Synchronized
     fun shouldRecord(
         packageName: String,

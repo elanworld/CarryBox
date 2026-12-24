@@ -103,28 +103,35 @@ class UsageAckTaskerRunner :
             )
         }
 
-        val repo = UsageRepository.getInstance(context)
-        val newCursorId = repo.advanceCursorSuccess(
-            UsageDatabaseHelper.CURSOR_TASKER,
-            ackUpToId,
-            System.currentTimeMillis()
-        )
-        val remaining = repo.countPendingRecords(UsageDatabaseHelper.CURSOR_TASKER)
-
-        val envelope = UsageAckResponseEnvelope(
-            ok = true,
-            ackedUpToId = ackUpToId,
-            taskerCursorId = newCursorId,
-            pendingCount = remaining
-        )
-
-        return TaskerPluginResultSucess(
-            UsageAckTaskerOutput(
-                json = gson.toJson(envelope),
-                cursorId = newCursorId.toString(),
-                pendingCount = remaining.toString()
+        return try {
+            val repo = UsageRepository.getInstance(context)
+            val newCursorId = repo.advanceCursorSuccess(
+                UsageDatabaseHelper.CURSOR_TASKER,
+                ackUpToId,
+                System.currentTimeMillis()
             )
-        )
+            val remaining = repo.countPendingRecords(UsageDatabaseHelper.CURSOR_TASKER)
+
+            val envelope = UsageAckResponseEnvelope(
+                ok = true,
+                ackedUpToId = ackUpToId,
+                taskerCursorId = newCursorId,
+                pendingCount = remaining
+            )
+
+            TaskerPluginResultSucess(
+                UsageAckTaskerOutput(
+                    json = gson.toJson(envelope),
+                    cursorId = newCursorId.toString(),
+                    pendingCount = remaining.toString()
+                )
+            )
+        } catch (e: Exception) {
+            TaskerPluginResultErrorWithOutput(
+                500,
+                "更新同步游标失败: ${e.javaClass.simpleName}"
+            )
+        }
     }
 }
 

@@ -2,10 +2,13 @@ package com.alan.carrybox
 
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.os.PersistableBundle
 import android.provider.Settings
 import android.view.View
 import android.view.accessibility.AccessibilityEvent
@@ -206,9 +209,9 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
             etMaxRecords.setText(config.maxRecords.toString())
             etRetentionDays.setText(config.retentionDays.toString())
 
-            bgExecutor.execute {
+            runInBackground {
                 UsageRepository.getInstance(applicationContext).pruneOldRecords(config)
-                runOnUiThread {
+                runOnUiIfAlive {
                     showToast("监控参数已保存并应用清理上限")
                     refreshLiveStatus()
                 }
@@ -225,9 +228,9 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
                 .setTitle("清空本地历史队列")
                 .setMessage("确定删除本地 SQLite 中全部前台记录并重置游标吗？此操作不可撤销。")
                 .setPositiveButton("确定清空") { _, _ ->
-                    bgExecutor.execute {
+                    runInBackground {
                         UsageRepository.getInstance(applicationContext).clearAllRecords()
-                        runOnUiThread {
+                        runOnUiIfAlive {
                             showToast("已清空本地历史记录")
                             refreshLiveStatus()
                         }
@@ -267,10 +270,10 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
         }
 
         btnResetTaskerCursor.setOnClickListener {
-            bgExecutor.execute {
+            runInBackground {
                 UsageRepository.getInstance(applicationContext)
                     .resetCursor(UsageDatabaseHelper.CURSOR_TASKER)
-                runOnUiThread {
+                runOnUiIfAlive {
                     showToast("Tasker 同步游标已重置为 0")
                     refreshLiveStatus()
                 }
@@ -305,7 +308,7 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
             btnPushNow.isEnabled = false
             showToast("正在后台执行推送...")
             UsagePushManager.pushNowAsync(this, allowWhenDisabled = true) { result ->
-                runOnUiThread {
+                runOnUiIfAlive {
                     btnPushNow.isEnabled = true
                     showToast(result.message)
                     refreshLiveStatus()
@@ -321,10 +324,10 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
         }
 
         btnResetPushCursor.setOnClickListener {
-            bgExecutor.execute {
+            runInBackground {
                 UsageRepository.getInstance(applicationContext)
                     .resetCursor(UsageDatabaseHelper.CURSOR_SERVER_PUSH)
-                runOnUiThread {
+                runOnUiIfAlive {
                     showToast("主动推送游标已重置为 0")
                     refreshLiveStatus()
                 }
@@ -374,8 +377,14 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
         etPushHeaderName.setText(candidateConfig.authHeaderName)
 
         UsagePushManager.syncSchedule(this)
+        runInBackground {
+            UsageRepository.getInstance(applicationContext)
+                .clearCursorFailures(UsageDatabaseHelper.CURSOR_SERVER_PUSH)
+            runOnUiIfAlive {
+                refreshLiveStatus()
+            }
+        }
         showToast("推送配置已保存")
-        refreshLiveStatus()
         return true
     }
 
@@ -402,7 +411,7 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
             "Token 状态：未配置"
         }
 
-        bgExecutor.execute {
+        runInBackground {
             val summary = UsageRepository.getInstance(applicationContext).getStorageSummary()
             val storageText = buildString {
                 append("本地记录总数：").append(summary.totalRecords).append(" 条\n")
@@ -430,9 +439,27 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
                 }
             }
 
-            runOnUiThread {
+            runOnUiIfAlive {
                 tvStorageStatus.text = storageText
                 tvPushStatus.text = pushText
+            }
+        }
+    }
+
+    private fun runInBackground(task: () -> Unit) {
+        if (isFinishing || isDestroyed || bgExecutor.isShutdown) return
+        try {
+            bgExecutor.execute(task)
+        } catch (_: Exception) {
+            // Activity is tearing down
+        }
+    }
+
+    private fun runOnUiIfAlive(action: () -> Unit) {
+        if (isFinishing || isDestroyed) return
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed) {
+                action()
             }
         }
     }
@@ -450,7 +477,13 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
 
     private fun copyTextToClipboard(label: String, text: String) {
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+        val clip = ClipData.newPlainText(label, text)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            clip.description.extras = PersistableBundle().apply {
+                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+        }
+        clipboard.setPrimaryClip(clip)
     }
 
     private fun showToast(message: String) {

@@ -59,4 +59,17 @@ class UsageRecordFilterTest {
         val allowEmptyConfig = config.copy(filterEmptyTitle = false)
         assertTrue(filter.shouldRecord("com.example.app", "", 3_000L, allowEmptyConfig))
     }
+
+    @Test
+    fun seedFromSnapshotIfEmpty_doesNotOverwriteNewerEventAndResetAllowsReRecording() {
+        val filter = UsageRecordFilter()
+        assertTrue(filter.shouldRecord("com.example.live", "Live", 100_000L, config))
+        // Async startup seed from an older snapshot should not overwrite the live event
+        filter.seedFromSnapshotIfEmpty("com.example.old", "Old", 50_000L)
+        assertFalse(filter.shouldRecord("com.example.live", "Live", 105_000L, config))
+
+        // After user clears local history, reset() must allow recording the same app/title again
+        filter.reset()
+        assertTrue(filter.shouldRecord("com.example.live", "Live", 106_000L, config))
+    }
 }

@@ -18,8 +18,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 object UsagePushManager {
 
-    private const val JOB_ID_RETRY = 4201
-    private const val JOB_ID_PERIODIC = 4202
+    internal const val JOB_ID_RETRY = 4201
+    internal const val JOB_ID_PERIODIC = 4202
     private const val MAX_BATCHES_PER_RUN = 5
 
     private val inFlight = AtomicBoolean(false)
@@ -100,11 +100,16 @@ object UsagePushManager {
     fun pushNowAsync(
         context: Context,
         allowWhenDisabled: Boolean = false,
+        bypassIntervalThrottle: Boolean = false,
         onComplete: ((PushAttemptResult) -> Unit)? = null
     ) {
         val appContext = context.applicationContext
         workerExecutor.execute {
-            val result = pushPendingSync(appContext, allowWhenDisabled = allowWhenDisabled)
+            val result = pushPendingSync(
+                context = appContext,
+                allowWhenDisabled = allowWhenDisabled,
+                bypassIntervalThrottle = bypassIntervalThrottle
+            )
             onComplete?.invoke(result)
         }
     }
@@ -118,7 +123,8 @@ object UsagePushManager {
      */
     fun pushPendingSync(
         context: Context,
-        allowWhenDisabled: Boolean = false
+        allowWhenDisabled: Boolean = false,
+        bypassIntervalThrottle: Boolean = false
     ): PushAttemptResult {
         val appContext = context.applicationContext
         val repo = UsageRepository.getInstance(appContext)
@@ -135,17 +141,30 @@ object UsagePushManager {
             )
         }
 
-        if (!allowWhenDisabled &&
-            PushPolicy.shouldThrottleAutoPush(System.currentTimeMillis(), config.intervalSeconds, currentCursor)
-        ) {
-            return PushAttemptResult(
-                success = true,
-                pushedCount = 0,
-                newCursorId = currentCursor.lastSyncedId,
-                httpStatusCode = null,
-                message = "未达到最小上报间隔，跳过本次自动推送",
-                skippedBecauseEmpty = true
-            )
+        if (!allowWhenDisabled) {
+            val shouldCheckThrottle = !bypassIntervalThrottle || currentCursor.consecutiveFailures > 0
+            if (shouldCheckThrottle) {
+                val remainingDelayMs = PushPolicy.remainingAutoPushDelayMs(
+                    System.currentTimeMillis(),
+                    config.intervalSeconds,
+                    currentCursor
+                )
+                if (remainingDelayMs > 0L) {
+                    if (currentCursor.consecutiveFailures > 0 &&
+                        repo.countPendingRecords(UsageDatabaseHelper.CURSOR_SERVER_PUSH) > 0L
+                    ) {
+                        scheduleRetryJob(appContext, remainingDelayMs)
+                    }
+                    return PushAttemptResult(
+                        success = true,
+                        pushedCount = 0,
+                        newCursorId = currentCursor.lastSyncedId,
+                        httpStatusCode = null,
+                        message = "未达到最小上报间隔，跳过本次自动推送",
+                        skippedBecauseEmpty = true
+                    )
+                }
+            }
         }
 
         if (!inFlight.compareAndSet(false, true)) {
@@ -307,6 +326,14 @@ object UsagePushManager {
             900_000L
         }
         val periodMs = maxOf(intervalSeconds * 1_000L, minPeriodMs)
+        val existing = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            scheduler.getPendingJob(JOB_ID_PERIODIC)
+        } else {
+            scheduler.allPendingJobs.firstOrNull { it.id == JOB_ID_PERIODIC }
+        }
+        if (existing != null && existing.intervalMillis == periodMs) {
+            return
+        }
         val component = ComponentName(context, UsagePushJobService::class.java)
         val jobInfo = JobInfo.Builder(JOB_ID_PERIODIC, component)
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)

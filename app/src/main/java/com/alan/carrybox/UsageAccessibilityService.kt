@@ -23,6 +23,8 @@ import java.util.concurrent.Executors
 class UsageAccessibilityService : AccessibilityService() {
 
     private val recordFilter = UsageRecordFilter()
+    @Volatile
+    private var observedClearGeneration: Long = 0L
     private val ioExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "carrybox-usage-recorder").apply { isDaemon = true }
     }
@@ -32,9 +34,11 @@ class UsageAccessibilityService : AccessibilityService() {
         val appContext = applicationContext
         ioExecutor.execute {
             try {
-                val latest = UsageRepository.getInstance(appContext).getLatestSnapshot()
+                val repo = UsageRepository.getInstance(appContext)
+                observedClearGeneration = repo.getClearGeneration()
+                val latest = repo.getLatestSnapshot()
                 if (latest != null) {
-                    recordFilter.seedFromSnapshot(
+                    recordFilter.seedFromSnapshotIfEmpty(
                         latest.packageName,
                         latest.pageTitle,
                         latest.timestampMs
@@ -87,12 +91,24 @@ class UsageAccessibilityService : AccessibilityService() {
         }
 
         val coarseTitle = try {
-            SafeWindowTitleExtractor.extractCoarseTitle(event, rootNode, packageName)
+            val rootPkg = rootNode?.packageName?.toString()?.trim()
+            val rootMatchesPackage = rootPkg.isNullOrEmpty() || rootPkg == packageName
+            if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && !rootMatchesPackage) {
+                return
+            }
+            val safeRoot = if (rootMatchesPackage) rootNode else null
+            SafeWindowTitleExtractor.extractCoarseTitle(event, safeRoot, packageName)
         } finally {
             if (rootNode != null && android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) {
                 @Suppress("DEPRECATION")
                 rootNode.recycle()
             }
+        }
+
+        val currentClearGen = UsageRepository.getInstance(appContext).getClearGeneration()
+        if (currentClearGen != observedClearGeneration) {
+            observedClearGeneration = currentClearGen
+            recordFilter.reset()
         }
 
         val nowMs = System.currentTimeMillis()

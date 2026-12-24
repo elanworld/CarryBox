@@ -62,6 +62,8 @@ class PushPolicyAndAuthTest {
         val failedCursor = CursorStatus("server_push", 10L, 100_000L, 50_000L, 2, "HTTP 503")
         // 2 consecutive failures with 60s base => 120s backoff
         assertTrue(PushPolicy.shouldThrottleAutoPush(200_000L, 60, failedCursor))
+        assertEquals(20_000L, PushPolicy.remainingAutoPushDelayMs(200_000L, 60, failedCursor))
         assertFalse(PushPolicy.shouldThrottleAutoPush(220_000L, 60, failedCursor))
+        assertEquals(0L, PushPolicy.remainingAutoPushDelayMs(220_000L, 60, failedCursor))
     }
 }

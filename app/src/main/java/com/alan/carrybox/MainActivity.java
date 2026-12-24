@@ -76,7 +76,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void refreshStatusSummary() {
-        if (statusTextView == null) return;
+        if (statusTextView == null || isFinishing() || isDestroyed() || statusExecutor.isShutdown()) return;
         statusExecutor.execute(() -> {
             MonitorConfig monitorConfig = MonitorConfigStore.INSTANCE.getMonitorConfig(getApplicationContext());
             PushConfig pushConfig = MonitorConfigStore.INSTANCE.getPushConfig(getApplicationContext());
@@ -106,7 +106,7 @@ public class MainActivity extends AppCompatActivity {
 
             final String text = sb.toString();
             runOnUiThread(() -> {
-                if (statusTextView != null) {
+                if (!isFinishing() && !isDestroyed() && statusTextView != null) {
                     statusTextView.setText(text);
                 }
             });

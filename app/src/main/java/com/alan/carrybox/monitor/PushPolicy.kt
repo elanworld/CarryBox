@@ -101,16 +101,15 @@ object PushPolicy {
     }
 
     /**
-     * Checks whether an automatic scheduled push should be skipped because the minimum
-     * reporting interval (or failure backoff window) has not elapsed yet.
+     * Returns remaining milliseconds before the next automatic push is allowed (0 if ready now).
      */
-    fun shouldThrottleAutoPush(
+    fun remainingAutoPushDelayMs(
         nowMs: Long,
         intervalSeconds: Int,
         cursor: CursorStatus
-    ): Boolean {
+    ): Long {
         val lastEventMs = maxOf(cursor.lastSuccessMs, cursor.lastAttemptMs)
-        if (lastEventMs <= 0L || nowMs < lastEventMs) return false
+        if (lastEventMs <= 0L || nowMs < lastEventMs) return 0L
         val requiredDelayMs = if (cursor.consecutiveFailures > 0) {
             computeBackoffDelayMs(intervalSeconds, cursor.consecutiveFailures)
         } else {
@@ -119,7 +118,20 @@ object PushPolicy {
                 PushConfig.MAX_INTERVAL_SECONDS
             ) * 1_000L
         }
-        return (nowMs - lastEventMs) < requiredDelayMs
+        val elapsed = nowMs - lastEventMs
+        return if (elapsed < requiredDelayMs) requiredDelayMs - elapsed else 0L
+    }
+
+    /**
+     * Checks whether an automatic scheduled push should be skipped because the minimum
+     * reporting interval (or failure backoff window) has not elapsed yet.
+     */
+    fun shouldThrottleAutoPush(
+        nowMs: Long,
+        intervalSeconds: Int,
+        cursor: CursorStatus
+    ): Boolean {
+        return remainingAutoPushDelayMs(nowMs, intervalSeconds, cursor) > 0L
     }
 
     /**

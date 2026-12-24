@@ -15,9 +15,15 @@ class UsagePushJobService : JobService() {
             return false
         }
 
-        UsagePushManager.pushNowAsync(applicationContext, allowWhenDisabled = false) { result ->
-            val needsReschedule = !result.success && !result.skippedBecauseEmpty
-            jobFinished(params, needsReschedule)
+        val isRetryOrBacklogJob = params?.jobId == UsagePushManager.JOB_ID_RETRY
+        UsagePushManager.pushNowAsync(
+            context = applicationContext,
+            allowWhenDisabled = false,
+            bypassIntervalThrottle = isRetryOrBacklogJob
+        ) {
+            // UsagePushManager explicitly schedules JOB_ID_RETRY with PushPolicy exponential backoff
+            // on failure or backlog continuation, so do not ask JobScheduler to double-reschedule.
+            jobFinished(params, false)
         }
         return true
     }

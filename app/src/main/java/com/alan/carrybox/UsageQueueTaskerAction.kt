@@ -176,91 +176,101 @@ class UsageQueueTaskerRunner :
             )
         }
 
-        val repo = UsageRepository.getInstance(context)
-        val mode = UsageQueueMode.normalize(input.regular.mode)
-        val limit = input.regular.limit?.trim()?.toIntOrNull()?.coerceIn(1, 200) ?: 50
-        val autoAck = parseBooleanFlag(input.regular.markSynced)
-        val explicitAckId = input.regular.ackUpToId?.trim()?.toLongOrNull()
+        return try {
+            val repo = UsageRepository.getInstance(context)
+            val mode = UsageQueueMode.normalize(input.regular.mode)
+            val limit = input.regular.limit?.trim()?.toIntOrNull()?.coerceIn(1, 200) ?: 50
+            val autoAck = parseBooleanFlag(input.regular.markSynced)
+            val explicitAckId = input.regular.ackUpToId?.trim()?.toLongOrNull()
 
-        var markedSynced = false
-        var records: List<UsageRecord> = emptyList()
-        var maxRecordId = 0L
+            var markedSynced = false
+            var records: List<UsageRecord> = emptyList()
+            var maxRecordId = 0L
 
-        when (mode) {
-            UsageQueueMode.ACK -> {
-                if (explicitAckId == null || explicitAckId <= 0L) {
-                    return TaskerPluginResultErrorWithOutput(
-                        400,
-                        "ack 模式需要提供大于 0 的 ackUpToId（例如上一动作返回的 %cb_max_id）"
-                    )
-                }
-                repo.advanceCursorSuccess(
-                    UsageDatabaseHelper.CURSOR_TASKER,
-                    explicitAckId,
-                    System.currentTimeMillis()
-                )
-                markedSynced = true
-                maxRecordId = explicitAckId
-            }
-
-            UsageQueueMode.LATEST -> {
-                if (explicitAckId != null && explicitAckId > 0L) {
+            when (mode) {
+                UsageQueueMode.ACK -> {
+                    if (explicitAckId == null || explicitAckId <= 0L) {
+                        return TaskerPluginResultErrorWithOutput(
+                            400,
+                            "ack 模式需要提供大于 0 的 ackUpToId（例如上一动作返回的 %cb_max_id）"
+                        )
+                    }
                     repo.advanceCursorSuccess(
                         UsageDatabaseHelper.CURSOR_TASKER,
                         explicitAckId,
                         System.currentTimeMillis()
                     )
                     markedSynced = true
+                    maxRecordId = explicitAckId
+                }
+
+                UsageQueueMode.LATEST -> {
+                    if (explicitAckId != null && explicitAckId > 0L) {
+                        repo.advanceCursorSuccess(
+                            UsageDatabaseHelper.CURSOR_TASKER,
+                            explicitAckId,
+                            System.currentTimeMillis()
+                        )
+                        markedSynced = true
+                    }
+                }
+
+                UsageQueueMode.PENDING, UsageQueueMode.LATEST_AND_PENDING -> {
+                    if (explicitAckId != null && explicitAckId > 0L) {
+                        repo.advanceCursorSuccess(
+                            UsageDatabaseHelper.CURSOR_TASKER,
+                            explicitAckId,
+                            System.currentTimeMillis()
+                        )
+                        markedSynced = true
+                    }
+                    records = repo.getPendingRecords(UsageDatabaseHelper.CURSOR_TASKER, limit)
+                    maxRecordId = records.lastOrNull()?.id ?: 0L
+                    if (autoAck && maxRecordId > 0L) {
+                        repo.advanceCursorSuccess(
+                            UsageDatabaseHelper.CURSOR_TASKER,
+                            maxRecordId,
+                            System.currentTimeMillis()
+                        )
+                        markedSynced = true
+                    }
                 }
             }
 
-            UsageQueueMode.PENDING, UsageQueueMode.LATEST_AND_PENDING -> {
-                records = repo.getPendingRecords(UsageDatabaseHelper.CURSOR_TASKER, limit)
-                maxRecordId = records.lastOrNull()?.id ?: 0L
-                val targetAckId = when {
-                    explicitAckId != null && explicitAckId > 0L -> explicitAckId
-                    autoAck && maxRecordId > 0L -> maxRecordId
-                    else -> null
-                }
-                if (targetAckId != null) {
-                    repo.advanceCursorSuccess(
-                        UsageDatabaseHelper.CURSOR_TASKER,
-                        targetAckId,
-                        System.currentTimeMillis()
-                    )
-                    markedSynced = true
-                }
-            }
+            val latest = repo.getLatestSnapshot()
+            val cursorAfter = repo.getCursorStatus(UsageDatabaseHelper.CURSOR_TASKER).lastSyncedId
+            val remainingPending = repo.countPendingRecords(UsageDatabaseHelper.CURSOR_TASKER)
+
+            val envelope = UsageQueueResponseEnvelope(
+                ok = true,
+                mode = mode,
+                latest = latest,
+                pendingCount = remainingPending,
+                returnedCount = records.size,
+                maxRecordId = maxRecordId,
+                taskerCursorId = cursorAfter,
+                markedSynced = markedSynced,
+                records = records
+            )
+
+            val output = UsageQueueTaskerOutput(
+                json = gson.toJson(envelope),
+                latestPackage = latest?.packageName ?: "",
+                latestApp = latest?.appName ?: "",
+                latestTitle = latest?.pageTitle ?: "",
+                latestTs = latest?.timestampMs?.toString() ?: "0",
+                recordsJson = gson.toJson(records),
+                pendingCount = remainingPending.toString(),
+                maxId = maxRecordId.toString(),
+                cursorId = cursorAfter.toString()
+            )
+            TaskerPluginResultSucess(output)
+        } catch (e: Exception) {
+            TaskerPluginResultErrorWithOutput(
+                500,
+                "读取本地使用记录失败: ${e.javaClass.simpleName}"
+            )
         }
-
-        val latest = repo.getLatestSnapshot()
-        val cursorAfter = repo.getCursorStatus(UsageDatabaseHelper.CURSOR_TASKER).lastSyncedId
-        val remainingPending = repo.countPendingRecords(UsageDatabaseHelper.CURSOR_TASKER)
-
-        val envelope = UsageQueueResponseEnvelope(
-            ok = true,
-            mode = mode,
-            latest = latest,
-            pendingCount = remainingPending,
-            returnedCount = records.size,
-            maxRecordId = maxRecordId,
-            taskerCursorId = cursorAfter,
-            markedSynced = markedSynced,
-            records = records
-        )
-
-        val output = UsageQueueTaskerOutput(
-            json = gson.toJson(envelope),
-            latestPackage = latest?.packageName ?: "",
-            latestApp = latest?.appName ?: "",
-            latestTitle = latest?.pageTitle ?: "",
-            latestTs = latest?.timestampMs?.toString() ?: "0",
-            recordsJson = gson.toJson(records),
-            pendingCount = remainingPending.toString(),
-            maxId = maxRecordId.toString(),
-            cursorId = cursorAfter.toString()
-        )
-        return TaskerPluginResultSucess(output)
     }
 
     private fun parseBooleanFlag(raw: String?): Boolean {
