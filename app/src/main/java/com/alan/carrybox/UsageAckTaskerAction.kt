@@ -73,9 +73,7 @@ class UsageAckTaskerHelper(config: TaskerPluginConfig<UsageAckTaskerInput>) :
 
     override fun addToStringBlurb(input: TaskerInput<UsageAckTaskerInput>, blurbBuilder: StringBuilder) {
         val ackId = input.regular.ackUpToId?.trim().orEmpty().ifEmpty { "(not set)" }
-        val keyPresent = !input.regular.accessKey.isNullOrBlank()
         blurbBuilder.append("Mark synced up to ID: $ackId")
-        blurbBuilder.append(if (keyPresent) " [Key Configured]" else " [Missing Key]")
     }
 }
 
@@ -88,10 +86,10 @@ class UsageAckTaskerRunner :
         context: Context,
         input: TaskerInput<UsageAckTaskerInput>
     ): TaskerPluginResult<UsageAckTaskerOutput> {
-        if (!TaskerAuthManager.verifyRequest(context, input.regular.accessKey)) {
+        if (!TaskerAuthManager.isTaskerQueryEnabled(context)) {
             return TaskerPluginResultErrorWithOutput(
-                401,
-                "未授权：请在 CarryBox 启用 Tasker 鉴权查询并在动作中传入有效的访问密钥"
+                403,
+                "Tasker 本地查询已在 CarryBox 设置页关闭，请先开启后再调用"
             )
         }
 
@@ -178,18 +176,8 @@ class ActivityConfigUsageAckTaskerAction :
             setText(selectedAckUpToId)
         }
 
-        val keyLabel = TextView(this).apply {
-            text = "CarryBox Tasker 访问密钥（支持 Tasker 变量如 %CARRYBOX_KEY）"
-        }
-        val keyInput = EditText(this).apply {
-            hint = "在 CarryBox 前台监控设置页生成"
-            setText(selectedAccessKey)
-        }
-
         container.addView(ackLabel)
         container.addView(ackInput)
-        container.addView(keyLabel)
-        container.addView(keyInput)
 
         AlertDialog.Builder(this)
             .setTitle("CarryBox 标记已同步")
@@ -197,7 +185,7 @@ class ActivityConfigUsageAckTaskerAction :
             .setCancelable(false)
             .setPositiveButton("保存") { _, _ ->
                 selectedAckUpToId = ackInput.text.toString().trim()
-                selectedAccessKey = keyInput.text.toString().trim()
+                selectedAccessKey = ""
                 taskerHelper.finishForTasker()
             }
             .setNegativeButton("取消") { _, _ ->

@@ -60,7 +60,8 @@ object UsagePushClient {
 
                 val authHeaderValue = PushPolicy.buildAuthHeaderValue(safeConfig.authHeaderPrefix, token)
                 if (authHeaderValue != null) {
-                    setRequestProperty(safeConfig.authHeaderName, authHeaderValue)
+                    val headerName = safeConfig.authHeaderName.ifBlank { PushConfig.DEFAULT_AUTH_HEADER_NAME }
+                    setRequestProperty(headerName, authHeaderValue)
                 }
             }
 

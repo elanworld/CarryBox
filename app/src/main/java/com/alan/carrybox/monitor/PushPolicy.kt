@@ -69,14 +69,20 @@ object PushPolicy {
         val urlCheck = validateEndpointUrl(config.endpointUrl, config.allowInsecureHttp)
         if (!urlCheck.valid) return urlCheck
 
-        val headerNameCheck = validateHeaderName(config.authHeaderName)
-        if (!headerNameCheck.valid) return headerNameCheck
+        val cleanToken = token?.trim().orEmpty()
+        if (cleanToken.isNotEmpty()) {
+            val effectiveHeaderName = config.authHeaderName.trim().ifEmpty {
+                PushConfig.DEFAULT_AUTH_HEADER_NAME
+            }
+            val headerNameCheck = validateHeaderName(effectiveHeaderName)
+            if (!headerNameCheck.valid) return headerNameCheck
 
-        val prefixCheck = validateHeaderValue(config.authHeaderPrefix)
-        if (!prefixCheck.valid) return prefixCheck
+            val prefixCheck = validateHeaderValue(config.authHeaderPrefix)
+            if (!prefixCheck.valid) return prefixCheck
 
-        val tokenCheck = validateHeaderValue(token)
-        if (!tokenCheck.valid) return tokenCheck
+            val tokenCheck = validateHeaderValue(cleanToken)
+            if (!tokenCheck.valid) return tokenCheck
+        }
 
         return ValidationResult(true)
     }
@@ -135,7 +141,7 @@ object PushPolicy {
     }
 
     /**
-     * Builds the HTTP header value for authentication, or null if no token is configured.
+     * Builds the optional HTTP header value, or null if no token is configured.
      */
     fun buildAuthHeaderValue(prefix: String, token: String?): String? {
         val cleanToken = token?.trim().orEmpty()
@@ -160,10 +166,11 @@ object PushPolicy {
 }
 
 /**
- * Outbound JSON payload pushed to the user's server.
+ * Outbound incremental append-only event stream payload pushed to the user's server.
  */
 data class UsagePushPayload(
     val schemaVersion: Int = PushPolicy.SCHEMA_VERSION,
+    val syncMode: String = "incremental_append",
     val sentAtMs: Long,
     val sentAtIso: String,
     val cursorFromId: Long,

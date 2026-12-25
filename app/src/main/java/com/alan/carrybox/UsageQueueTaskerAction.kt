@@ -32,8 +32,8 @@ import com.joaomgcd.taskerpluginlibrary.runner.TaskerPluginResultErrorWithOutput
 import com.joaomgcd.taskerpluginlibrary.runner.TaskerPluginResultSucess
 
 /**
- * Authenticated Tasker plugin action for querying local foreground usage snapshot,
- * reading pending unsynced history records, and acknowledging synced cursor progress.
+ * Tasker plugin action for querying local foreground usage snapshot,
+ * reading pending unsynced incremental history records, and acknowledging synced cursor progress.
  */
 @TaskerInputRoot
 class UsageQueueTaskerInput @JvmOverloads constructor(
@@ -154,8 +154,6 @@ class UsageQueueTaskerHelper(config: TaskerPluginConfig<UsageQueueTaskerInput>) 
         } else if (mode != UsageQueueMode.LATEST) {
             blurbBuilder.append(", limit: $limit, autoAck: $markSynced")
         }
-        val keyPresent = !input.regular.accessKey.isNullOrBlank()
-        blurbBuilder.append(if (keyPresent) " [Key Configured]" else " [Missing Key]")
     }
 }
 
@@ -168,11 +166,10 @@ class UsageQueueTaskerRunner :
         context: Context,
         input: TaskerInput<UsageQueueTaskerInput>
     ): TaskerPluginResult<UsageQueueTaskerOutput> {
-        // Strict authentication check: never expose usage records without explicit opt-in & valid key
-        if (!TaskerAuthManager.verifyRequest(context, input.regular.accessKey)) {
+        if (!TaskerAuthManager.isTaskerQueryEnabled(context)) {
             return TaskerPluginResultErrorWithOutput(
-                401,
-                "未授权：请在 CarryBox 启用 Tasker 鉴权查询并在动作中传入有效的访问密钥"
+                403,
+                "Tasker 本地查询已在 CarryBox 设置页关闭，请先开启后再调用"
             )
         }
 
@@ -356,14 +353,6 @@ class ActivityConfigUsageQueueTaskerAction :
             setText(selectedAckUpToId)
         }
 
-        val keyLabel = TextView(this).apply {
-            text = "CarryBox Tasker 访问密钥 (必填，可使用 Tasker 变量如 %CARRYBOX_KEY)"
-        }
-        val keyInput = EditText(this).apply {
-            hint = "在 CarryBox 设置页生成并粘贴"
-            setText(selectedAccessKey)
-        }
-
         container.addView(modeLabel)
         container.addView(modeSpinner)
         container.addView(limitLabel)
@@ -371,8 +360,6 @@ class ActivityConfigUsageQueueTaskerAction :
         container.addView(autoAckCheckbox)
         container.addView(ackIdLabel)
         container.addView(ackIdInput)
-        container.addView(keyLabel)
-        container.addView(keyInput)
 
         val scrollView = ScrollView(this).apply { addView(container) }
 
@@ -385,7 +372,7 @@ class ActivityConfigUsageQueueTaskerAction :
                 selectedLimit = limitInput.text.toString().trim().ifEmpty { "50" }
                 selectedMarkSynced = if (autoAckCheckbox.isChecked) "true" else "false"
                 selectedAckUpToId = ackIdInput.text.toString().trim()
-                selectedAccessKey = keyInput.text.toString().trim()
+                selectedAccessKey = ""
                 taskerHelper.finishForTasker()
             }
             .setNegativeButton("取消") { _, _ ->

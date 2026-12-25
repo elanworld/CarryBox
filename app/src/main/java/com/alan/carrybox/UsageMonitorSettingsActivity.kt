@@ -1,14 +1,9 @@
 package com.alan.carrybox
 
 import android.accessibilityservice.AccessibilityServiceInfo
-import android.content.ClipData
-import android.content.ClipDescription
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
-import android.os.PersistableBundle
 import android.provider.Settings
 import android.view.View
 import android.view.accessibility.AccessibilityEvent
@@ -37,8 +32,8 @@ import java.util.concurrent.Executors
 /**
  * Native Android settings & diagnostics screen for:
  * 1. Foreground monitoring authorization, start/stop toggle, throttling/retention settings
- * 2. Tasker authenticated query enablement, local key generation/rotation, and cursor management
- * 3. Active server push configuration (off by default), manual push trigger, and retry status
+ * 2. Tasker local incremental query toggle and cursor management (no access key required)
+ * 3. Active server push configuration (off by default, optional Header/Token), manual push, and retry status
  */
 class UsageMonitorSettingsActivity : AppCompatActivity() {
 
@@ -58,9 +53,6 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
     private lateinit var btnClearLocalRecords: Button
 
     private lateinit var switchTaskerEnabled: SwitchMaterial
-    private lateinit var tvTaskerKeyStatus: TextView
-    private lateinit var btnGenerateTaskerKey: Button
-    private lateinit var btnCopyTaskerKey: Button
     private lateinit var btnResetTaskerCursor: Button
 
     private lateinit var switchPushEnabled: SwitchMaterial
@@ -121,9 +113,6 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
         btnClearLocalRecords = findViewById(R.id.btn_clear_local_records)
 
         switchTaskerEnabled = findViewById(R.id.switch_tasker_enabled)
-        tvTaskerKeyStatus = findViewById(R.id.tv_tasker_key_status)
-        btnGenerateTaskerKey = findViewById(R.id.btn_generate_tasker_key)
-        btnCopyTaskerKey = findViewById(R.id.btn_copy_tasker_key)
         btnResetTaskerCursor = findViewById(R.id.btn_reset_tasker_cursor)
 
         switchPushEnabled = findViewById(R.id.switch_push_enabled)
@@ -161,7 +150,7 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
             cbAllowInsecureHttp.isChecked = pushConfig.allowInsecureHttp
             etPushHeaderName.setText(pushConfig.authHeaderName)
             etPushHeaderPrefix.setText(pushConfig.authHeaderPrefix)
-            etPushToken.setText("")
+            etPushToken.setText(MonitorConfigStore.getPushToken(this).orEmpty())
             etPushIntervalSec.setText(pushConfig.intervalSeconds.toString())
             etPushBatchSize.setText(pushConfig.batchSize.toString())
         } finally {
@@ -242,31 +231,9 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
 
         switchTaskerEnabled.setOnCheckedChangeListener { _, isChecked ->
             if (bindingUi) return@setOnCheckedChangeListener
-            if (isChecked && !TaskerAuthManager.hasAccessKey(this)) {
-                TaskerAuthManager.generateAndSaveNewAccessKey(this)
-                showToast("已自动生成本地 Tasker 密钥并启用鉴权查询")
-            } else {
-                showToast(if (isChecked) "已启用 Tasker 鉴权查询" else "已关闭 Tasker 鉴权查询")
-            }
             TaskerAuthManager.setTaskerQueryEnabled(this, isChecked)
+            showToast(if (isChecked) "已启用 Tasker 本地读取" else "已关闭 Tasker 本地读取")
             refreshLiveStatus()
-        }
-
-        btnGenerateTaskerKey.setOnClickListener {
-            val newKey = TaskerAuthManager.generateAndSaveNewAccessKey(this)
-            copyTextToClipboard("CarryBox Tasker Key", newKey)
-            showToast("已生成新密钥并复制到剪贴板，请更新 Tasker 变量（切勿写入源码）")
-            refreshLiveStatus()
-        }
-
-        btnCopyTaskerKey.setOnClickListener {
-            val key = TaskerAuthManager.getAccessKey(this)
-            if (key.isNullOrEmpty()) {
-                showToast("尚未生成密钥，请先点击“生成/轮换密钥”")
-            } else {
-                copyTextToClipboard("CarryBox Tasker Key", key)
-                showToast("已复制 Tasker 访问密钥到剪贴板")
-            }
         }
 
         btnResetTaskerCursor.setOnClickListener {
@@ -342,8 +309,7 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
         val candidateConfig = PushConfig(
             enabled = switchPushEnabled.isChecked,
             endpointUrl = etPushUrl.text.toString().trim(),
-            authHeaderName = etPushHeaderName.text.toString().trim()
-                .ifEmpty { PushConfig.DEFAULT_AUTH_HEADER_NAME },
+            authHeaderName = etPushHeaderName.text.toString().trim(),
             authHeaderPrefix = etPushHeaderPrefix.text.toString(),
             intervalSeconds = etPushIntervalSec.text.toString().trim().toIntOrNull()
                 ?: PushConfig.DEFAULT_INTERVAL_SECONDS,
@@ -352,15 +318,10 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
             allowInsecureHttp = cbAllowInsecureHttp.isChecked
         ).sanitized()
 
-        val newTokenInput = etPushToken.text.toString().trim()
-        val effectiveToken = if (newTokenInput.isNotEmpty()) {
-            newTokenInput
-        } else {
-            MonitorConfigStore.getPushToken(this)
-        }
+        val tokenInput = etPushToken.text.toString().trim()
 
         if ((validateWhenEnabled && candidateConfig.enabled) || validateUrlNow) {
-            val check = PushPolicy.validatePushConfig(candidateConfig, effectiveToken)
+            val check = PushPolicy.validatePushConfig(candidateConfig, tokenInput)
             if (!check.valid) {
                 showToast(check.errorMessage ?: "推送配置无效")
                 return false
@@ -368,10 +329,7 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
         }
 
         MonitorConfigStore.savePushConfig(this, candidateConfig)
-        if (newTokenInput.isNotEmpty()) {
-            MonitorConfigStore.savePushToken(this, newTokenInput)
-            etPushToken.setText("")
-        }
+        MonitorConfigStore.savePushToken(this, tokenInput)
         etPushIntervalSec.setText(candidateConfig.intervalSeconds.toString())
         etPushBatchSize.setText(candidateConfig.batchSize.toString())
         etPushHeaderName.setText(candidateConfig.authHeaderName)
@@ -396,19 +354,12 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
             "系统无障碍服务状态：未授权（需前往系统无障碍开启 CarryBox）"
         }
 
-        val hasTaskerKey = TaskerAuthManager.hasAccessKey(this)
-        val taskerKey = TaskerAuthManager.getAccessKey(this)
-        tvTaskerKeyStatus.text = if (hasTaskerKey && !taskerKey.isNullOrEmpty()) {
-            val suffix = if (taskerKey.length >= 6) taskerKey.takeLast(6) else "****"
-            "Tasker 访问密钥状态：已加密保存（尾号 ...$suffix）"
-        } else {
-            "Tasker 访问密钥状态：未生成"
-        }
-
+        val currentPushConfig = MonitorConfigStore.getPushConfig(this)
         tvPushTokenStatus.text = if (MonitorConfigStore.hasPushToken(this)) {
-            "Token 状态：已加密保存在本地 Keystore（留空提交将保留原值）"
+            val headerName = currentPushConfig.authHeaderName.ifBlank { PushConfig.DEFAULT_AUTH_HEADER_NAME }
+            "可选 Header/Token 状态：已配置（请求将附带 $headerName 头）"
         } else {
-            "Token 状态：未配置"
+            "可选 Header/Token 状态：未配置（留空可直接发送请求，不附带认证头）"
         }
 
         runInBackground {
@@ -473,17 +424,6 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
         return enabledServices.any { service: AccessibilityServiceInfo ->
             service.id == expectedId || service.id == shortExpectedId
         }
-    }
-
-    private fun copyTextToClipboard(label: String, text: String) {
-        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        val clip = ClipData.newPlainText(label, text)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            clip.description.extras = PersistableBundle().apply {
-                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-            }
-        }
-        clipboard.setPrimaryClip(clip)
     }
 
     private fun showToast(message: String) {

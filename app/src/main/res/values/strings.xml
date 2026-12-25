@@ -9,7 +9,7 @@
     <string name="tasker_in_limit">返回条数上限 (limit)</string>
     <string name="tasker_in_mark_synced">读取后立即标记已同步 (markSynced)</string>
     <string name="tasker_in_ack_up_to_id">确认同步截止 ID (ackUpToId)</string>
-    <string name="tasker_in_access_key">CarryBox Tasker 访问密钥 (accessKey)</string>
+    <string name="tasker_in_access_key">预留字段（已无需密钥）</string>
 
     <!-- Tasker Output Variable Labels -->
     <string name="tasker_out_cb_json">完整 JSON 响应</string>

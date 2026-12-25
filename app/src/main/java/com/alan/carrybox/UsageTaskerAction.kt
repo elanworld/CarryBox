@@ -1,16 +1,12 @@
 package com.alan.carrybox
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.Bundle
 import android.os.IBinder
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.TextView
 import com.alan.carrybox.monitor.TaskerAuthManager
 import com.google.gson.Gson
 import com.joaomgcd.taskerpluginlibrary.action.TaskerPluginRunnerAction
@@ -26,7 +22,7 @@ import com.joaomgcd.taskerpluginlibrary.runner.TaskerPluginResultErrorWithOutput
 import com.joaomgcd.taskerpluginlibrary.runner.TaskerPluginResultSucess
 
 /**
- * Tasker plugin action to query today's UsageStats with Tasker access key authentication.
+ * Tasker plugin action to query today's UsageStats without requiring an extra access key.
  */
 
 // 输入定义类
@@ -74,10 +70,10 @@ class UsageTaskerRunner : TaskerPluginRunnerAction<UsageTaskerInput, UsageTasker
         context: Context,
         input: TaskerInput<UsageTaskerInput>
     ): TaskerPluginResult<UsageTaskerOutput> {
-        if (!TaskerAuthManager.verifyRequest(context, input.regular.input)) {
+        if (!TaskerAuthManager.isTaskerQueryEnabled(context)) {
             return TaskerPluginResultErrorWithOutput(
-                401,
-                "未授权：请在 CarryBox 启用 Tasker 鉴权查询并传入有效访问密钥"
+                403,
+                "Tasker 本地查询已在 CarryBox 设置页关闭，请先开启后再调用"
             )
         }
 
@@ -136,35 +132,7 @@ class ActivityConfigUsageTaskerAction : Activity(), TaskerPluginConfig<UsageTask
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         taskerHelper.onCreate()
-
-        val density = resources.displayMetrics.density
-        val pad = (16 * density).toInt()
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
-        }
-        val label = TextView(this).apply {
-            text = "请输入 CarryBox Tasker 访问密钥（支持 Tasker 变量如 %CARRYBOX_KEY）"
-        }
-        val keyInput = EditText(this).apply {
-            hint = "在 CarryBox 前台监控设置页生成"
-            setText(configuredKey)
-        }
-        container.addView(label)
-        container.addView(keyInput)
-
-        AlertDialog.Builder(this)
-            .setTitle("Query Usage 鉴权配置")
-            .setView(container)
-            .setCancelable(false)
-            .setPositiveButton("保存") { _, _ ->
-                configuredKey = keyInput.text.toString().trim()
-                taskerHelper.finishForTasker()
-            }
-            .setNegativeButton("取消") { _, _ ->
-                setResult(RESULT_CANCELED)
-                finish()
-            }
-            .show()
+        configuredKey = ""
+        taskerHelper.finishForTasker()
     }
 }

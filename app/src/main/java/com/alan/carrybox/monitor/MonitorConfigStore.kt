@@ -24,6 +24,7 @@ object MonitorConfigStore {
     private const val KEY_PUSH_URL = "push_endpoint_url"
     private const val KEY_PUSH_HEADER_NAME = "push_auth_header_name"
     private const val KEY_PUSH_HEADER_PREFIX = "push_auth_header_prefix"
+    private const val KEY_PUSH_TOKEN = "push_auth_token"
     private const val KEY_PUSH_INTERVAL_SEC = "push_interval_seconds"
     private const val KEY_PUSH_BATCH_SIZE = "push_batch_size"
     private const val KEY_PUSH_ALLOW_HTTP = "push_allow_insecure_http"
@@ -64,9 +65,9 @@ object MonitorConfigStore {
             enabled = prefs.getBoolean(KEY_PUSH_ENABLED, false),
             endpointUrl = prefs.getString(KEY_PUSH_URL, "") ?: "",
             authHeaderName = prefs.getString(KEY_PUSH_HEADER_NAME, PushConfig.DEFAULT_AUTH_HEADER_NAME)
-                ?: PushConfig.DEFAULT_AUTH_HEADER_NAME,
+                ?: "",
             authHeaderPrefix = prefs.getString(KEY_PUSH_HEADER_PREFIX, PushConfig.DEFAULT_AUTH_HEADER_PREFIX)
-                ?: PushConfig.DEFAULT_AUTH_HEADER_PREFIX,
+                ?: "",
             intervalSeconds = prefs.getInt(KEY_PUSH_INTERVAL_SEC, PushConfig.DEFAULT_INTERVAL_SECONDS),
             batchSize = prefs.getInt(KEY_PUSH_BATCH_SIZE, PushConfig.DEFAULT_BATCH_SIZE),
             allowInsecureHttp = prefs.getBoolean(KEY_PUSH_ALLOW_HTTP, false)
@@ -88,18 +89,26 @@ object MonitorConfigStore {
     }
 
     fun getPushToken(context: Context): String? {
-        return SecretStore.getSecret(context, SecretStore.KEY_PUSH_TOKEN)
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_PUSH_TOKEN, null)?.trim()?.ifEmpty { null }
     }
 
     fun savePushToken(context: Context, token: String?) {
-        SecretStore.putSecret(context, SecretStore.KEY_PUSH_TOKEN, token?.trim())
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val clean = token?.trim().orEmpty()
+        if (clean.isEmpty()) {
+            prefs.edit().remove(KEY_PUSH_TOKEN).apply()
+        } else {
+            prefs.edit().putString(KEY_PUSH_TOKEN, clean).apply()
+        }
     }
 
     fun hasPushToken(context: Context): Boolean {
-        return SecretStore.hasSecret(context, SecretStore.KEY_PUSH_TOKEN)
+        return !getPushToken(context).isNullOrEmpty()
     }
 
     fun clearPushToken(context: Context) {
-        SecretStore.clearSecret(context, SecretStore.KEY_PUSH_TOKEN)
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().remove(KEY_PUSH_TOKEN).apply()
     }
 }

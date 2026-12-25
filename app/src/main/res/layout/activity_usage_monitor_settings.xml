@@ -184,7 +184,7 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="2. Tasker 鉴权查询接口（方式一）"
+                    android:text="2. Tasker 本地查询接口（方式一）"
                     android:textSize="17sp"
                     android:textStyle="bold" />
 
@@ -192,7 +192,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:text="所有 Tasker 查询动作均默认关闭并强制校验本地访问密钥。支持读取最新快照、未同步历史队列（JSON 及独立变量）以及确认已同步游标（ack 模式）。"
+                    android:text="无需配置额外密钥，Tasker 可直接读取最新快照、按本地游标增量读取未同步明细事件流（JSON 及独立变量）以及标记已同步（ack 模式）。"
                     android:textSize="12sp" />
 
                 <com.google.android.material.switchmaterial.SwitchMaterial
@@ -200,37 +200,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="启用 Tasker 鉴权读取" />
-
-                <TextView
-                    android:id="@+id/tv_tasker_key_status"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="Tasker 访问密钥状态：未生成"
-                    android:textSize="13sp" />
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:orientation="horizontal">
-
-                    <Button
-                        android:id="@+id/btn_generate_tasker_key"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="生成/轮换密钥" />
-
-                    <Button
-                        android:id="@+id/btn_copy_tasker_key"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_weight="1"
-                        android:text="复制密钥" />
-                </LinearLayout>
+                    android:text="启用 Tasker 本地读取与标记已同步" />
 
                 <Button
                     android:id="@+id/btn_reset_tasker_cursor"
@@ -308,7 +278,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:hint="Header 名 (Authorization)"
+                        android:hint="可选 Header 名 (Authorization)"
                         android:inputType="textNoSuggestions" />
 
                     <EditText
@@ -317,7 +287,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginStart="8dp"
                         android:layout_weight="1"
-                        android:hint="前缀 (Bearer )"
+                        android:hint="可选前缀 (如 Bearer )"
                         android:inputType="textNoSuggestions" />
                 </LinearLayout>
 
@@ -326,15 +296,15 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:hint="认证 Token（已安全加密保存，留空则保持原值）"
-                    android:inputType="textPassword" />
+                    android:hint="可选普通 Token / Header 值（留空也可直接发请求）"
+                    android:inputType="textNoSuggestions" />
 
                 <TextView
                     android:id="@+id/tv_push_token_status"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="Token 状态：未配置"
+                    android:text="可选 Header/Token 状态：未配置（留空可直接发送请求）"
                     android:textSize="12sp" />
 
                 <LinearLayout

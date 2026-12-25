@@ -6,7 +6,9 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
- * Single foreground usage history record stored in local SQLite.
+ * Single append-only foreground usage event stored in local SQLite.
+ * Exposes both standard incremental event-stream fields (id, packageName, appName, title, timestamp)
+ * and backward-compatible aliases (pageTitle, timestampMs, timestampIso, source).
  */
 data class UsageRecord(
     val id: Long,
@@ -15,7 +17,9 @@ data class UsageRecord(
     val pageTitle: String,
     val timestampMs: Long,
     val timestampIso: String,
-    val source: String = "accessibility"
+    val source: String = "accessibility",
+    val title: String = pageTitle,
+    val timestamp: Long = timestampMs
 )
 
 /**
@@ -28,7 +32,9 @@ data class LatestUsageSnapshot(
     val pageTitle: String,
     val timestampMs: Long,
     val timestampIso: String,
-    val updatedAtMs: Long
+    val updatedAtMs: Long,
+    val title: String = pageTitle,
+    val timestamp: Long = timestampMs
 )
 
 /**
@@ -82,7 +88,7 @@ data class MonitorConfig(
 
 /**
  * Configuration for active HTTP push to a user-configured server.
- * Note: The secret token is stored separately via SecretStore and never serialized here.
+ * Header name, prefix, and token are optional; leaving token empty sends requests directly without an auth header.
  */
 data class PushConfig(
     val enabled: Boolean = false,
@@ -106,7 +112,7 @@ data class PushConfig(
 
     fun sanitized(): PushConfig = copy(
         endpointUrl = endpointUrl.trim(),
-        authHeaderName = authHeaderName.trim().ifEmpty { DEFAULT_AUTH_HEADER_NAME },
+        authHeaderName = authHeaderName.trim(),
         authHeaderPrefix = authHeaderPrefix,
         intervalSeconds = intervalSeconds.coerceIn(MIN_INTERVAL_SECONDS, MAX_INTERVAL_SECONDS),
         batchSize = batchSize.coerceIn(MIN_BATCH_SIZE, MAX_BATCH_SIZE)

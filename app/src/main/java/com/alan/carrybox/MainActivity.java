@@ -85,7 +85,7 @@ public class MainActivity extends AppCompatActivity {
 
             StringBuilder sb = new StringBuilder();
             sb.append("前台记录开关：").append(monitorConfig.getMonitoringEnabled() ? "已开启" : "已停止").append("\n");
-            sb.append("Tasker 鉴权查询：").append(taskerEnabled ? "已启用" : "未启用").append("\n");
+            sb.append("Tasker 本地查询：").append(taskerEnabled ? "已启用" : "已关闭").append("\n");
             sb.append("主动推送服务器：").append(pushConfig.getEnabled() ? "已开启" : "默认关闭").append("\n");
             sb.append("本地队列总计：").append(summary.getTotalRecords())
                     .append(" 条（Tasker 待同步 ").append(summary.getPendingTaskerCount())

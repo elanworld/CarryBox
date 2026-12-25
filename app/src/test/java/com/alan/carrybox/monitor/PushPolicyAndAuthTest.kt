@@ -1,5 +1,7 @@
 package com.alan.carrybox.monitor
 
+import com.google.gson.Gson
+import com.google.gson.JsonParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -19,6 +21,30 @@ class PushPolicyAndAuthTest {
     }
 
     @Test
+    fun validatePushConfig_allowsEmptyTokenAndEmptyHeaderForDirectRequests() {
+        val keylessConfig = PushConfig(
+            enabled = true,
+            endpointUrl = "https://api.example.com/usage",
+            authHeaderName = "",
+            authHeaderPrefix = "",
+            intervalSeconds = 60,
+            batchSize = 50,
+            allowInsecureHttp = false
+        )
+        assertTrue(PushPolicy.validatePushConfig(keylessConfig, null).valid)
+        assertTrue(PushPolicy.validatePushConfig(keylessConfig, "").valid)
+        assertTrue(PushPolicy.validatePushConfig(keylessConfig, "   ").valid)
+
+        // When token is provided with empty header name, default Authorization header is valid
+        assertTrue(PushPolicy.validatePushConfig(keylessConfig, "plain-token-123").valid)
+
+        // Reject header injection if a header/token is provided
+        val badHeaderConfig = keylessConfig.copy(authHeaderName = "X-Bad\r\nHeader")
+        assertFalse(PushPolicy.validatePushConfig(badHeaderConfig, "plain-token-123").valid)
+        assertFalse(PushPolicy.validatePushConfig(keylessConfig, "secret\r\nInjected: 1").valid)
+    }
+
+    @Test
     fun validateHeaders_rejectsHeaderInjectionAndBuildsAuthValue() {
         assertTrue(PushPolicy.validateHeaderName("Authorization").valid)
         assertTrue(PushPolicy.validateHeaderName("X-Api-Token").valid)
@@ -28,6 +54,7 @@ class PushPolicyAndAuthTest {
         assertEquals("Bearer mytoken", PushPolicy.buildAuthHeaderValue("Bearer ", "mytoken"))
         assertEquals("mytoken", PushPolicy.buildAuthHeaderValue("", "mytoken"))
         assertNull(PushPolicy.buildAuthHeaderValue("Bearer ", "   "))
+        assertNull(PushPolicy.buildAuthHeaderValue("", null))
     }
 
     @Test
@@ -40,17 +67,40 @@ class PushPolicyAndAuthTest {
     }
 
     @Test
-    fun taskerAuth_verifiesKeysConstantTimeAndGeneratesRandomHex() {
-        val key1 = TaskerAuthManager.generateRandomHexKey(24)
-        val key2 = TaskerAuthManager.generateRandomHexKey(24)
-        assertEquals(48, key1.length)
-        assertTrue(key1 != key2)
+    fun incrementalEventStreamModel_serializesRequiredDetailFieldsAndCursorMetadata() {
+        val record = UsageRecord(
+            id = 42L,
+            packageName = "com.tencent.mm",
+            appName = "WeChat",
+            pageTitle = "Chat",
+            timestampMs = 1_735_000_000_000L,
+            timestampIso = TimeFormatters.toUtcIso8601(1_735_000_000_000L)
+        )
+        assertEquals("Chat", record.title)
+        assertEquals(1_735_000_000_000L, record.timestamp)
 
-        assertTrue(TaskerAuthManager.verifyKeyConstantTime(key1, key1))
-        assertTrue(TaskerAuthManager.verifyKeyConstantTime(key1, " $key1 "))
-        assertFalse(TaskerAuthManager.verifyKeyConstantTime(key1, key2))
-        assertFalse(TaskerAuthManager.verifyKeyConstantTime(key1, ""))
-        assertFalse(TaskerAuthManager.verifyKeyConstantTime(null, key1))
+        val payload = UsagePushPayload(
+            sentAtMs = 1_735_000_010_000L,
+            sentAtIso = TimeFormatters.toUtcIso8601(1_735_000_010_000L),
+            cursorFromId = 41L,
+            cursorToId = 42L,
+            count = 1,
+            latestSnapshot = null,
+            records = listOf(record)
+        )
+        val jsonObj = JsonParser.parseString(Gson().toJson(payload)).asJsonObject
+        assertEquals("incremental_append", jsonObj.get("syncMode").asString)
+        assertEquals(41L, jsonObj.get("cursorFromId").asLong)
+        assertEquals(42L, jsonObj.get("cursorToId").asLong)
+
+        val firstItem = jsonObj.getAsJsonArray("records").get(0).asJsonObject
+        assertEquals(42L, firstItem.get("id").asLong)
+        assertEquals("com.tencent.mm", firstItem.get("packageName").asString)
+        assertEquals("WeChat", firstItem.get("appName").asString)
+        assertEquals("Chat", firstItem.get("title").asString)
+        assertEquals("Chat", firstItem.get("pageTitle").asString)
+        assertEquals(1_735_000_000_000L, firstItem.get("timestamp").asLong)
+        assertEquals(1_735_000_000_000L, firstItem.get("timestampMs").asLong)
     }
 
     @Test
