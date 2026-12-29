@@ -3,9 +3,8 @@ package com.alan.carrybox
 import android.app.usage.UsageEvents
 import android.content.Context
 import android.util.Log
-import java.text.SimpleDateFormat
 import java.util.Calendar
-import java.util.Locale
+import java.util.TimeZone
 import android.app.usage.UsageStatsManager
 import android.os.Build
 import androidx.annotation.RequiresApi
@@ -26,7 +25,6 @@ import androidx.annotation.RequiresApi
         // 查询应用的使用事件
         val events = usageStatsManager.queryEvents(startTime, endTime)
 
-        val simpleDateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
         val eventMap = mutableMapOf<String, MutableList<Pair<Long, Long>>>()
 
         var event: UsageEvents.Event? = UsageEvents.Event()
@@ -62,9 +60,9 @@ import androidx.annotation.RequiresApi
         eventMap.forEach { (packageName, usageList) ->
             val hourlyUsage = mutableMapOf<Int, Long>()
             usageList.forEach { (startTime, duration) ->
-                val calendar = Calendar.getInstance().apply { timeInMillis = startTime }
-                val hour = calendar.get(Calendar.HOUR_OF_DAY)
-                hourlyUsage[hour] = (hourlyUsage[hour] ?: 0L) + duration
+                splitUsageByHour(startTime, startTime + duration).forEach { (hour, hourDuration) ->
+                    hourlyUsage[hour] = (hourlyUsage[hour] ?: 0L) + hourDuration
+                }
             }
 
             val element = AppUsage()
@@ -84,4 +82,32 @@ import androidx.annotation.RequiresApi
         }
         return appUsageArrayList
     }
+
+/** Splits a paired foreground interval into local-clock hour buckets. */
+internal fun splitUsageByHour(
+    startTime: Long,
+    endTime: Long,
+    timeZone: TimeZone = TimeZone.getDefault()
+): Map<Int, Long> {
+    if (endTime <= startTime) return emptyMap()
+
+    val result = mutableMapOf<Int, Long>()
+    var cursor = startTime
+    while (cursor < endTime) {
+        val hourCalendar = Calendar.getInstance(timeZone).apply {
+            timeInMillis = cursor
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            add(Calendar.HOUR_OF_DAY, 1)
+        }
+        val nextHour = hourCalendar.timeInMillis
+        val segmentEnd = minOf(endTime, nextHour)
+        val hour = Calendar.getInstance(timeZone).apply { timeInMillis = cursor }
+            .get(Calendar.HOUR_OF_DAY)
+        result[hour] = (result[hour] ?: 0L) + (segmentEnd - cursor)
+        cursor = segmentEnd
+    }
+    return result
+}
 
