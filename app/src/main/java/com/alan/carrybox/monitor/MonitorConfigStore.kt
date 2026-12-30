@@ -107,6 +107,19 @@ object MonitorConfigStore {
         return !getPushToken(context).isNullOrEmpty()
     }
 
+    private const val KEY_PREVIEW_LIMIT = "preview_recent_limit"
+    const val DEFAULT_PREVIEW_LIMIT = 10
+
+    fun getPreviewLimit(context: Context): Int {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getInt(KEY_PREVIEW_LIMIT, DEFAULT_PREVIEW_LIMIT).coerceIn(1, 200)
+    }
+
+    fun setPreviewLimit(context: Context, limit: Int) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putInt(KEY_PREVIEW_LIMIT, limit.coerceIn(1, 200)).apply()
+    }
+
     fun clearPushToken(context: Context) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().remove(KEY_PUSH_TOKEN).apply()

@@ -1,16 +1,20 @@
 package com.alan.carrybox
 
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
+import android.view.LayoutInflater
 import android.view.View
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
@@ -21,12 +25,16 @@ import com.alan.carrybox.monitor.MonitorConfig
 import com.alan.carrybox.monitor.MonitorConfigStore
 import com.alan.carrybox.monitor.PushConfig
 import com.alan.carrybox.monitor.PushPolicy
+import com.alan.carrybox.monitor.StorageSummary
 import com.alan.carrybox.monitor.TaskerAuthManager
 import com.alan.carrybox.monitor.TimeFormatters
 import com.alan.carrybox.monitor.UsageDatabaseHelper
 import com.alan.carrybox.monitor.UsagePushManager
+import com.alan.carrybox.monitor.UsageRecord
 import com.alan.carrybox.monitor.UsageRepository
+import com.google.android.material.chip.ChipGroup
 import com.google.android.material.switchmaterial.SwitchMaterial
+import com.google.gson.GsonBuilder
 import java.util.concurrent.Executors
 
 /**
@@ -34,10 +42,12 @@ import java.util.concurrent.Executors
  * 1. Foreground monitoring authorization, start/stop toggle, throttling/retention settings
  * 2. Tasker local incremental query toggle and cursor management (no access key required)
  * 3. Active server push configuration (off by default, optional Header/Token), manual push, and retry status
+ * 4. Recent local records preview (adjustable count, default 10, structured card & raw JSON views)
  */
 class UsageMonitorSettingsActivity : AppCompatActivity() {
 
     private val bgExecutor = Executors.newSingleThreadExecutor()
+    private val prettyGson = GsonBuilder().setPrettyPrinting().create()
 
     private lateinit var tvAccessibilityStatus: TextView
     private lateinit var btnOpenAccessibilitySettings: Button
@@ -70,7 +80,21 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
     private lateinit var btnClearPushToken: Button
     private lateinit var btnResetPushCursor: Button
 
+    private lateinit var tvPreviewMeta: TextView
+    private lateinit var chipGroupPreviewLimit: ChipGroup
+    private lateinit var switchPreviewJsonMode: SwitchMaterial
+    private lateinit var btnRefreshPreview: Button
+    private lateinit var tvPreviewEmpty: TextView
+    private lateinit var llRecentRecordsContainer: LinearLayout
+    private lateinit var llPreviewJsonContainer: LinearLayout
+    private lateinit var btnCopyPreviewJson: Button
+    private lateinit var tvPreviewJson: TextView
+
     private var bindingUi = false
+    private var previewLimit: Int = MonitorConfigStore.DEFAULT_PREVIEW_LIMIT
+    private var showRawJsonPreview: Boolean = false
+    private var lastLoadedSummary: StorageSummary? = null
+    private var lastLoadedRecentRecords: List<UsageRecord> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -129,6 +153,16 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
         btnPushNow = findViewById(R.id.btn_push_now)
         btnClearPushToken = findViewById(R.id.btn_clear_push_token)
         btnResetPushCursor = findViewById(R.id.btn_reset_push_cursor)
+
+        tvPreviewMeta = findViewById(R.id.tv_preview_meta)
+        chipGroupPreviewLimit = findViewById(R.id.chip_group_preview_limit)
+        switchPreviewJsonMode = findViewById(R.id.switch_preview_json_mode)
+        btnRefreshPreview = findViewById(R.id.btn_refresh_preview)
+        tvPreviewEmpty = findViewById(R.id.tv_preview_empty)
+        llRecentRecordsContainer = findViewById(R.id.ll_recent_records_container)
+        llPreviewJsonContainer = findViewById(R.id.ll_preview_json_container)
+        btnCopyPreviewJson = findViewById(R.id.btn_copy_preview_json)
+        tvPreviewJson = findViewById(R.id.tv_preview_json)
     }
 
     private fun loadSavedConfigIntoFields() {
@@ -153,6 +187,10 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
             etPushToken.setText(MonitorConfigStore.getPushToken(this).orEmpty())
             etPushIntervalSec.setText(pushConfig.intervalSeconds.toString())
             etPushBatchSize.setText(pushConfig.batchSize.toString())
+
+            previewLimit = MonitorConfigStore.getPreviewLimit(this)
+            chipGroupPreviewLimit.check(chipIdForLimit(previewLimit))
+            switchPreviewJsonMode.isChecked = showRawJsonPreview
         } finally {
             bindingUi = false
         }
@@ -209,7 +247,7 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
 
         btnRefreshStatus.setOnClickListener {
             refreshLiveStatus()
-            showToast("已刷新状态")
+            showToast("已刷新状态与预览")
         }
 
         btnClearLocalRecords.setOnClickListener {
@@ -300,6 +338,38 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
                 }
             }
         }
+
+        chipGroupPreviewLimit.setOnCheckedStateChangeListener { _, checkedIds ->
+            if (bindingUi) return@setOnCheckedStateChangeListener
+            val checkedId = checkedIds.firstOrNull() ?: return@setOnCheckedStateChangeListener
+            val newLimit = limitForChipId(checkedId)
+            if (newLimit != previewLimit) {
+                previewLimit = newLimit
+                MonitorConfigStore.setPreviewLimit(this, newLimit)
+                refreshLiveStatus()
+            }
+        }
+
+        switchPreviewJsonMode.setOnCheckedChangeListener { _, isChecked ->
+            if (bindingUi) return@setOnCheckedChangeListener
+            showRawJsonPreview = isChecked
+            renderRecentPreview(lastLoadedSummary, lastLoadedRecentRecords)
+        }
+
+        btnRefreshPreview.setOnClickListener {
+            refreshLiveStatus()
+            showToast("已刷新最近 $previewLimit 条预览")
+        }
+
+        btnCopyPreviewJson.setOnClickListener {
+            val jsonText = tvPreviewJson.text?.toString().orEmpty()
+            if (jsonText.isEmpty()) {
+                showToast("当前没有可复制的记录")
+            } else {
+                copyPlainText("CarryBox Recent Records JSON", jsonText)
+                showToast("已复制当前预览 JSON")
+            }
+        }
     }
 
     private fun savePushSettingsFromForm(
@@ -362,8 +432,12 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
             "可选 Header/Token 状态：未配置（留空可直接发送请求，不附带认证头）"
         }
 
+        val limitSnapshot = previewLimit
         runInBackground {
-            val summary = UsageRepository.getInstance(applicationContext).getStorageSummary()
+            val repo = UsageRepository.getInstance(applicationContext)
+            val summary = repo.getStorageSummary()
+            val recentRecords = repo.getRecentRecords(limitSnapshot)
+
             val storageText = buildString {
                 append("本地记录总数：").append(summary.totalRecords).append(" 条\n")
                 append("Tasker 待读取：").append(summary.pendingTaskerCount)
@@ -393,8 +467,121 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
             runOnUiIfAlive {
                 tvStorageStatus.text = storageText
                 tvPushStatus.text = pushText
+                lastLoadedSummary = summary
+                lastLoadedRecentRecords = recentRecords
+                renderRecentPreview(summary, recentRecords)
             }
         }
+    }
+
+    private fun renderRecentPreview(summary: StorageSummary?, records: List<UsageRecord>) {
+        val total = summary?.totalRecords ?: records.size.toLong()
+        tvPreviewMeta.text = if (records.isEmpty()) {
+            "本地共 $total 条记录（当前预览上限 $previewLimit 条，按时间倒序）"
+        } else {
+            "展示最新 ${records.size} 条 / 本地共 $total 条（按时间倒序，点击单条可看完整 JSON）"
+        }
+
+        if (records.isEmpty()) {
+            tvPreviewEmpty.visibility = View.VISIBLE
+            llRecentRecordsContainer.visibility = View.GONE
+            llPreviewJsonContainer.visibility = View.GONE
+            llRecentRecordsContainer.removeAllViews()
+            tvPreviewJson.text = ""
+            return
+        }
+
+        tvPreviewEmpty.visibility = View.GONE
+
+        if (showRawJsonPreview) {
+            llRecentRecordsContainer.visibility = View.GONE
+            llPreviewJsonContainer.visibility = View.VISIBLE
+            tvPreviewJson.text = prettyGson.toJson(records)
+            return
+        }
+
+        llPreviewJsonContainer.visibility = View.GONE
+        llRecentRecordsContainer.visibility = View.VISIBLE
+        llRecentRecordsContainer.removeAllViews()
+
+        val pushSyncedId = summary?.pushCursor?.lastSyncedId ?: 0L
+        val taskerSyncedId = summary?.taskerCursor?.lastSyncedId ?: 0L
+        val inflater = LayoutInflater.from(this)
+
+        for (record in records) {
+            val itemView = inflater.inflate(R.layout.item_recent_usage_record, llRecentRecordsContainer, false)
+            val tvId = itemView.findViewById<TextView>(R.id.tv_item_id)
+            val tvApp = itemView.findViewById<TextView>(R.id.tv_item_app_name)
+            val tvTime = itemView.findViewById<TextView>(R.id.tv_item_time)
+            val tvTitle = itemView.findViewById<TextView>(R.id.tv_item_title)
+            val tvPackage = itemView.findViewById<TextView>(R.id.tv_item_package)
+            val tvSync = itemView.findViewById<TextView>(R.id.tv_item_sync_status)
+
+            tvId.text = "#${record.id}"
+            tvApp.text = record.appName.ifBlank { record.packageName }
+            tvTime.text = TimeFormatters.toLocalDisplay(record.timestampMs)
+            tvTitle.text = if (record.pageTitle.isNotBlank()) {
+                "标题：${record.pageTitle}"
+            } else {
+                "标题：(无标题 / 已脱敏过滤)"
+            }
+            tvPackage.text = record.packageName
+
+            val pushLabel = if (record.id <= pushSyncedId) "已推送" else "待推送"
+            val taskerLabel = if (record.id <= taskerSyncedId) "已读" else "待读"
+            tvSync.text = "推送：$pushLabel · Tasker：$taskerLabel · 来源：${record.source}"
+
+            itemView.setOnClickListener {
+                showRecordDetailDialog(record, pushLabel, taskerLabel)
+            }
+            llRecentRecordsContainer.addView(itemView)
+        }
+    }
+
+    private fun showRecordDetailDialog(record: UsageRecord, pushLabel: String, taskerLabel: String) {
+        val json = prettyGson.toJson(record)
+        val detailMessage = buildString {
+            append("记录 ID：#").append(record.id).append("\n")
+            append("应用名称：").append(record.appName).append("\n")
+            append("应用包名：").append(record.packageName).append("\n")
+            append("粗略标题：").append(record.pageTitle.ifBlank { "(无标题 / 已脱敏过滤)" }).append("\n")
+            append("本地时间：").append(TimeFormatters.toLocalDisplay(record.timestampMs)).append("\n")
+            append("同步状态：推送 ").append(pushLabel).append(" / Tasker ").append(taskerLabel).append("\n\n")
+            append("原始 JSON：\n").append(json)
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("记录详情 #${record.id}")
+            .setMessage(detailMessage)
+            .setPositiveButton("复制 JSON") { _, _ ->
+                copyPlainText("CarryBox Record #${record.id}", json)
+                showToast("已复制记录 #${record.id} JSON")
+            }
+            .setNegativeButton("关闭", null)
+            .show()
+    }
+
+    private fun chipIdForLimit(limit: Int): Int {
+        return when {
+            limit <= 5 -> R.id.chip_preview_5
+            limit <= 10 -> R.id.chip_preview_10
+            limit <= 20 -> R.id.chip_preview_20
+            else -> R.id.chip_preview_50
+        }
+    }
+
+    private fun limitForChipId(chipId: Int): Int {
+        return when (chipId) {
+            R.id.chip_preview_5 -> 5
+            R.id.chip_preview_20 -> 20
+            R.id.chip_preview_50 -> 50
+            else -> 10
+        }
+    }
+
+    private fun copyPlainText(label: String, text: String) {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
     }
 
     private fun runInBackground(task: () -> Unit) {

@@ -135,18 +135,9 @@ class UsageRepository private constructor(context: Context) {
     fun getRecordsAfterId(afterId: Long, limit: Int): List<UsageRecord> {
         val safeLimit = limit.coerceIn(1, 500)
         val db = dbHelper.readableDatabase
-        val result = ArrayList<UsageRecord>()
         db.query(
             UsageDatabaseHelper.TABLE_RECORDS,
-            arrayOf(
-                UsageDatabaseHelper.COL_ID,
-                UsageDatabaseHelper.COL_PACKAGE_NAME,
-                UsageDatabaseHelper.COL_APP_NAME,
-                UsageDatabaseHelper.COL_PAGE_TITLE,
-                UsageDatabaseHelper.COL_TIMESTAMP_MS,
-                UsageDatabaseHelper.COL_TIMESTAMP_ISO,
-                UsageDatabaseHelper.COL_SOURCE
-            ),
+            RECORD_PROJECTION,
             "${UsageDatabaseHelper.COL_ID} > ?",
             arrayOf(afterId.toString()),
             null,
@@ -154,19 +145,44 @@ class UsageRepository private constructor(context: Context) {
             "${UsageDatabaseHelper.COL_ID} ASC",
             safeLimit.toString()
         ).use { cursor ->
-            while (cursor.moveToNext()) {
-                result.add(
-                    UsageRecord(
-                        id = cursor.getLong(0),
-                        packageName = cursor.getString(1),
-                        appName = cursor.getString(2),
-                        pageTitle = cursor.getString(3),
-                        timestampMs = cursor.getLong(4),
-                        timestampIso = cursor.getString(5),
-                        source = cursor.getString(6)
-                    )
+            return readRecordsFromCursor(cursor)
+        }
+    }
+
+    /**
+     * Reads the most recent [limit] records in reverse chronological order (newest first) for preview.
+     */
+    fun getRecentRecords(limit: Int = 10): List<UsageRecord> {
+        val safeLimit = limit.coerceIn(1, 200)
+        val db = dbHelper.readableDatabase
+        db.query(
+            UsageDatabaseHelper.TABLE_RECORDS,
+            RECORD_PROJECTION,
+            null,
+            null,
+            null,
+            null,
+            "${UsageDatabaseHelper.COL_ID} DESC",
+            safeLimit.toString()
+        ).use { cursor ->
+            return readRecordsFromCursor(cursor)
+        }
+    }
+
+    private fun readRecordsFromCursor(cursor: android.database.Cursor): List<UsageRecord> {
+        val result = ArrayList<UsageRecord>()
+        while (cursor.moveToNext()) {
+            result.add(
+                UsageRecord(
+                    id = cursor.getLong(0),
+                    packageName = cursor.getString(1),
+                    appName = cursor.getString(2),
+                    pageTitle = cursor.getString(3),
+                    timestampMs = cursor.getLong(4),
+                    timestampIso = cursor.getString(5),
+                    source = cursor.getString(6)
                 )
-            }
+            )
         }
         return result
     }
@@ -429,6 +445,16 @@ class UsageRepository private constructor(context: Context) {
     companion object {
         private const val PRUNE_EVERY_N_INSERTS = 20
         private const val MILLIS_PER_DAY = 86_400_000L
+
+        private val RECORD_PROJECTION = arrayOf(
+            UsageDatabaseHelper.COL_ID,
+            UsageDatabaseHelper.COL_PACKAGE_NAME,
+            UsageDatabaseHelper.COL_APP_NAME,
+            UsageDatabaseHelper.COL_PAGE_TITLE,
+            UsageDatabaseHelper.COL_TIMESTAMP_MS,
+            UsageDatabaseHelper.COL_TIMESTAMP_ISO,
+            UsageDatabaseHelper.COL_SOURCE
+        )
 
         @Volatile
         private var instance: UsageRepository? = null

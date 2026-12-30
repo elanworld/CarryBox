@@ -45,7 +45,8 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:text="仅记录设备所有者本人的前台应用包名、应用名、脱敏粗略标题与时间戳至本地 SQLite；自动跳过密码框、输入框、消息正文及敏感应用。"
+                    android:text="按增量明细追加记录前台应用包名、应用名、脱敏粗略标题与时间戳到本地 SQLite，不覆盖当天历史；自动跳过密码框、输入框、消息正文及敏感应用。"
+                    android:textColor="?attr/colorOnSurfaceVariant"
                     android:textSize="12sp" />
 
                 <TextView
@@ -62,6 +63,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
+                    android:minHeight="48dp"
                     android:text="前往系统无障碍设置授权" />
 
                 <com.google.android.material.switchmaterial.SwitchMaterial
@@ -69,6 +71,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
+                    android:minHeight="48dp"
                     android:text="开启本地前台记录（可随时停止）" />
 
                 <TextView
@@ -80,61 +83,86 @@
                     android:text="本地队列状态加载中..."
                     android:textSize="13sp" />
 
-                <LinearLayout
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:text="本地采集与保留参数"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <com.google.android.material.textfield.TextInputLayout
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:hint="记录节流间隔（毫秒，默认 1500）"
+                    app:helperText="同一应用频繁刷新时至少间隔该毫秒才记录一次；切换到新应用会立即记录（范围 500–60000）"
+                    app:helperTextEnabled="true">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/et_throttle_ms"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="number" />
+                </com.google.android.material.textfield.TextInputLayout>
+
+                <com.google.android.material.textfield.TextInputLayout
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
-                    android:orientation="horizontal">
+                    android:hint="重复页面去重窗口（毫秒，默认 30000）"
+                    app:helperText="该时间窗口内若「应用 + 页面标题」完全一致，不重复写入新记录（范围 1000–600000）"
+                    app:helperTextEnabled="true">
 
-                    <EditText
-                        android:id="@+id/et_throttle_ms"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:hint="节流 ms (1500)"
-                        android:inputType="number" />
-
-                    <EditText
+                    <com.google.android.material.textfield.TextInputEditText
                         android:id="@+id/et_dedupe_ms"
-                        android:layout_width="0dp"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_weight="1"
-                        android:hint="去重 ms (30000)"
                         android:inputType="number" />
-                </LinearLayout>
+                </com.google.android.material.textfield.TextInputLayout>
 
-                <LinearLayout
+                <com.google.android.material.textfield.TextInputLayout
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:orientation="horizontal">
+                    android:layout_marginTop="10dp"
+                    android:hint="本地保留条数上限（条，默认 2000）"
+                    app:helperText="本地 SQLite 最多保留的历史明细条数，超出后自动清理最早记录（范围 100–20000）"
+                    app:helperTextEnabled="true">
 
-                    <EditText
+                    <com.google.android.material.textfield.TextInputEditText
                         android:id="@+id/et_max_records"
-                        android:layout_width="0dp"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:hint="上限条数 (2000)"
                         android:inputType="number" />
+                </com.google.android.material.textfield.TextInputLayout>
 
-                    <EditText
+                <com.google.android.material.textfield.TextInputLayout
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:hint="本地保留天数（天，默认 14）"
+                    app:helperText="超过该天数的历史明细会被自动清理，始终保留最新 1 条快照（范围 1–90）"
+                    app:helperTextEnabled="true">
+
+                    <com.google.android.material.textfield.TextInputEditText
                         android:id="@+id/et_retention_days"
-                        android:layout_width="0dp"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_weight="1"
-                        android:hint="保留天数 (14)"
                         android:inputType="number" />
-                </LinearLayout>
+                </com.google.android.material.textfield.TextInputLayout>
 
                 <CheckBox
                     android:id="@+id/cb_filter_empty_title"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
+                    android:layout_marginTop="8dp"
                     android:checked="true"
-                    android:text="过滤空标题与无关系统弹窗（推荐开启）" />
+                    android:minHeight="48dp"
+                    android:text="过滤空标题与系统弹窗（推荐开启：自动跳过音量条、输入法等无意义弹窗）" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -147,6 +175,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
+                        android:minHeight="48dp"
                         android:text="保存监控参数" />
 
                     <Button
@@ -155,6 +184,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginStart="8dp"
                         android:layout_weight="1"
+                        android:minHeight="48dp"
                         android:text="刷新状态" />
                 </LinearLayout>
 
@@ -163,11 +193,12 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
+                    android:minHeight="48dp"
                     android:text="清空本地历史队列" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Section 2: Tasker Authenticated Query (Feature 1) -->
+        <!-- Section 2: Tasker Local Query (Feature 1) -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -193,6 +224,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
                     android:text="无需配置额外密钥，Tasker 可直接读取最新快照、按本地游标增量读取未同步明细事件流（JSON 及独立变量）以及标记已同步（ack 模式）。"
+                    android:textColor="?attr/colorOnSurfaceVariant"
                     android:textSize="12sp" />
 
                 <com.google.android.material.switchmaterial.SwitchMaterial
@@ -200,6 +232,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
+                    android:minHeight="48dp"
                     android:text="启用 Tasker 本地读取与标记已同步" />
 
                 <Button
@@ -207,7 +240,16 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:text="重置 Tasker 同步游标" />
+                    android:minHeight="48dp"
+                    android:text="重置 Tasker 同步游标（归零重读）" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="说明：重置游标不会删除本地记录，仅将 Tasker 已读位置归零，下次读取会重新返回所有本地留存记录。"
+                    android:textColor="?attr/colorOnSurfaceVariant"
+                    android:textSize="12sp" />
 
                 <TextView
                     android:layout_width="match_parent"
@@ -222,7 +264,7 @@
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="24dp"
+            android:layout_marginBottom="16dp"
             app:cardCornerRadius="12dp"
             app:cardElevation="2dp"
             app:contentPadding="16dp">
@@ -243,7 +285,8 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:text="基于本地 SQLite 队列与独立游标批量 POST 上报；仅在服务器返回 HTTP 2xx 后推进游标，断网或失败保留数据并按指数退避重试。"
+                    android:text="基于本地 SQLite 队列与独立游标批量 POST 上报增量明细；仅在服务器返回 HTTP 2xx 后推进游标，断网或失败保留数据并按指数退避重试。"
+                    android:textColor="?attr/colorOnSurfaceVariant"
                     android:textSize="12sp" />
 
                 <com.google.android.material.switchmaterial.SwitchMaterial
@@ -251,61 +294,32 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
+                    android:minHeight="48dp"
                     android:text="启用主动推送到服务器" />
 
-                <EditText
-                    android:id="@+id/et_push_url"
+                <com.google.android.material.textfield.TextInputLayout
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:hint="目标 URL（例如 https://example.com/api/usage）"
-                    android:inputType="textUri" />
+                    android:layout_marginTop="8dp"
+                    android:hint="接口 URL（接收 JSON POST）"
+                    app:helperText="例如 https://example.com/api/usage；默认要求 HTTPS，内网 HTTP 需勾选下方选项"
+                    app:helperTextEnabled="true">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/et_push_url"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="textUri" />
+                </com.google.android.material.textfield.TextInputLayout>
 
                 <CheckBox
                     android:id="@+id/cb_allow_insecure_http"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="允许局域网 HTTP（不安全，仅建议内网测试使用）" />
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:orientation="horizontal">
-
-                    <EditText
-                        android:id="@+id/et_push_header_name"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:hint="可选 Header 名 (Authorization)"
-                        android:inputType="textNoSuggestions" />
-
-                    <EditText
-                        android:id="@+id/et_push_header_prefix"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_weight="1"
-                        android:hint="可选前缀 (如 Bearer )"
-                        android:inputType="textNoSuggestions" />
-                </LinearLayout>
-
-                <EditText
-                    android:id="@+id/et_push_token"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:hint="可选普通 Token / Header 值（留空也可直接发请求）"
-                    android:inputType="textNoSuggestions" />
-
-                <TextView
-                    android:id="@+id/tv_push_token_status"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="可选 Header/Token 状态：未配置（留空可直接发送请求）"
-                    android:textSize="12sp" />
+                    android:minHeight="48dp"
+                    android:text="允许局域网 HTTP（不安全，仅建议内网自建服务使用）" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -313,29 +327,98 @@
                     android:layout_marginTop="6dp"
                     android:orientation="horizontal">
 
-                    <EditText
-                        android:id="@+id/et_push_interval_sec"
+                    <com.google.android.material.textfield.TextInputLayout
+                        style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:hint="上报间隔 秒 (300)"
-                        android:inputType="number" />
+                        android:hint="可选 Header 名">
 
-                    <EditText
-                        android:id="@+id/et_push_batch_size"
+                        <com.google.android.material.textfield.TextInputEditText
+                            android:id="@+id/et_push_header_name"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:inputType="textNoSuggestions" />
+                    </com.google.android.material.textfield.TextInputLayout>
+
+                    <com.google.android.material.textfield.TextInputLayout
+                        style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="8dp"
                         android:layout_weight="1"
-                        android:hint="单批条数 (50)"
-                        android:inputType="number" />
+                        android:hint="可选前缀 (如 Bearer )">
+
+                        <com.google.android.material.textfield.TextInputEditText
+                            android:id="@+id/et_push_header_prefix"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:inputType="textNoSuggestions" />
+                    </com.google.android.material.textfield.TextInputLayout>
                 </LinearLayout>
+
+                <com.google.android.material.textfield.TextInputLayout
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:hint="可选普通 Token / Header 值（留空也可直接发请求）"
+                    app:helperText="留空时不附带认证请求头直接 POST；填写后按「Header 名: 前缀 + 值」发送（Header 名留空默认用 Authorization）"
+                    app:helperTextEnabled="true">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/et_push_token"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="textNoSuggestions" />
+                </com.google.android.material.textfield.TextInputLayout>
+
+                <TextView
+                    android:id="@+id/tv_push_token_status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="可选 Header/Token 状态：未配置（留空可直接发送请求）"
+                    android:textColor="?attr/colorOnSurfaceVariant"
+                    android:textSize="12sp" />
+
+                <com.google.android.material.textfield.TextInputLayout
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:hint="自动上报间隔（秒，默认 300）"
+                    app:helperText="开启主动推送后，每隔该秒数尝试同步一次未推送明细；失败会自动按指数退避延后重试（范围 15–86400）"
+                    app:helperTextEnabled="true">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/et_push_interval_sec"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="number" />
+                </com.google.android.material.textfield.TextInputLayout>
+
+                <com.google.android.material.textfield.TextInputLayout
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:hint="单批推送条数（条，默认 50）"
+                    app:helperText="每次 HTTP POST 最多打包发送多少条未同步明细，避免单次请求体过大（范围 1–200，单轮最多连发 5 批）"
+                    app:helperTextEnabled="true">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/et_push_batch_size"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="number" />
+                </com.google.android.material.textfield.TextInputLayout>
 
                 <TextView
                     android:id="@+id/tv_push_status"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
+                    android:layout_marginTop="10dp"
                     android:lineSpacingExtra="3dp"
                     android:text="推送状态加载中..."
                     android:textSize="13sp" />
@@ -351,6 +434,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
+                        android:minHeight="48dp"
                         android:text="保存推送配置" />
 
                     <Button
@@ -359,6 +443,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginStart="8dp"
                         android:layout_weight="1"
+                        android:minHeight="48dp"
                         android:text="立即推送一次" />
                 </LinearLayout>
 
@@ -373,6 +458,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
+                        android:minHeight="48dp"
                         android:text="清除 Token" />
 
                     <Button
@@ -381,7 +467,157 @@
                         android:layout_height="wrap_content"
                         android:layout_marginStart="8dp"
                         android:layout_weight="1"
+                        android:minHeight="48dp"
                         android:text="重置推送游标" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Section 4: Recent Local Records Preview -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="24dp"
+            app:cardCornerRadius="12dp"
+            app:cardElevation="2dp"
+            app:contentPadding="16dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="4. 最近记录预览（本地增量明细）"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tv_preview_meta"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="按时间倒序展示最近采集的本地记录，点击单条可查看完整字段与 JSON。"
+                    android:textColor="?attr/colorOnSurfaceVariant"
+                    android:textSize="12sp" />
+
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/chip_group_preview_limit"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    app:selectionRequired="true"
+                    app:singleSelection="true">
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chip_preview_5"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="最近 5 条"
+                        app:ensureMinTouchTargetSize="true" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chip_preview_10"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:checked="true"
+                        android:text="最近 10 条"
+                        app:ensureMinTouchTargetSize="true" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chip_preview_20"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="最近 20 条"
+                        app:ensureMinTouchTargetSize="true" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chip_preview_50"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="最近 50 条"
+                        app:ensureMinTouchTargetSize="true" />
+                </com.google.android.material.chip.ChipGroup>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <com.google.android.material.switchmaterial.SwitchMaterial
+                        android:id="@+id/switch_preview_json_mode"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:minHeight="48dp"
+                        android:text="查看原始 JSON" />
+
+                    <Button
+                        android:id="@+id/btn_refresh_preview"
+                        style="@style/Widget.Material3.Button.TonalButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
+                        android:text="刷新预览" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tv_preview_empty"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:padding="12dp"
+                    android:text="暂无本地记录。请先开启上方「系统无障碍」与「本地前台记录」开关，切换几个应用后再点击“刷新预览”查看实际采集数据。"
+                    android:textColor="?attr/colorOnSurfaceVariant"
+                    android:textSize="13sp"
+                    android:visibility="gone" />
+
+                <LinearLayout
+                    android:id="@+id/ll_recent_records_container"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="vertical" />
+
+                <LinearLayout
+                    android:id="@+id/ll_preview_json_container"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <Button
+                        android:id="@+id/btn_copy_preview_json"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
+                        android:text="复制当前预览 JSON" />
+
+                    <HorizontalScrollView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:fillViewport="true">
+
+                        <TextView
+                            android:id="@+id/tv_preview_json"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="monospace"
+                            android:padding="8dp"
+                            android:textIsSelectable="true"
+                            android:textSize="11sp" />
+                    </HorizontalScrollView>
                 </LinearLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
