@@ -22,24 +22,32 @@ class AppRecordBatchAdapterTest {
         val baseTime = 1700000000000L
         InteractionTracker.recordInteraction(baseTime + 2000L) // 2s after start
 
-        val record1 = UsageRecordItem(
+        val record1 = UsageRecord(
+            id = 1L,
             packageName = "com.test.app",
             appName = "TestApp",
             pageTitle = "Home",
             timestampMs = baseTime,
+            timestampIso = TimeFormatters.toUtcIso8601(baseTime),
             source = "accessibility"
         )
-        val record2 = UsageRecordItem(
+        val record2 = UsageRecord(
+            id = 2L,
             packageName = "com.test.app2",
             appName = "TestApp2",
             pageTitle = "",
             timestampMs = baseTime + 15000L,
+            timestampIso = TimeFormatters.toUtcIso8601(baseTime + 15000L),
             source = "accessibility"
         )
 
         val payload = UsagePushPayload(
-            deviceId = "dev-1",
             sentAtMs = baseTime + 30000L,
+            sentAtIso = TimeFormatters.toUtcIso8601(baseTime + 30000L),
+            cursorFromId = 0L,
+            cursorToId = 2L,
+            count = 2,
+            latestSnapshot = null,
             records = listOf(record1, record2)
         )
 
@@ -69,16 +77,22 @@ class AppRecordBatchAdapterTest {
     @Test
     fun testMaxDurationCapping() {
         val baseTime = 1700000000000L
-        val record = UsageRecordItem(
+        val record = UsageRecord(
+            id = 1L,
             packageName = "com.test.long",
             appName = "LongApp",
             pageTitle = "",
             timestampMs = baseTime,
+            timestampIso = TimeFormatters.toUtcIso8601(baseTime),
             source = "accessibility"
         )
         val payload = UsagePushPayload(
-            deviceId = "dev-1",
             sentAtMs = baseTime + 500_000L, // 500s later
+            sentAtIso = TimeFormatters.toUtcIso8601(baseTime + 500_000L),
+            cursorFromId = 0L,
+            cursorToId = 1L,
+            count = 1,
+            latestSnapshot = null,
             records = listOf(record)
         )
 
