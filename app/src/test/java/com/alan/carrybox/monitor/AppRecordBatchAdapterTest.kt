@@ -68,7 +68,7 @@ class AppRecordBatchAdapterTest {
 
         // Item 2
         assertEquals("com.test.app2", batch[1].packageName)
-        assertEquals("com.test.app2", batch[1].appName)
+        assertEquals("TestApp2", batch[1].appName)
         assertEquals((baseTime + 15000L) / 1000L, batch[1].date)
         assertEquals(15L, batch[1].duration) // sentAtMs - (baseTime + 15000L) = 15000ms = 15s
         assertTrue(batch[1].actionDuration <= batch[1].duration)
