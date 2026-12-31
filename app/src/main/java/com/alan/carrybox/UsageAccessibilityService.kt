@@ -1,7 +1,10 @@
 package com.alan.carrybox
 
 import android.accessibilityservice.AccessibilityService
+import android.app.KeyguardManager
+import android.os.PowerManager
 import android.view.accessibility.AccessibilityEvent
+import com.alan.carrybox.monitor.InteractionTracker
 import com.alan.carrybox.monitor.MonitorConfigStore
 import com.alan.carrybox.monitor.SafeWindowTitleExtractor
 import com.alan.carrybox.monitor.TitleSanitizer
@@ -55,13 +58,32 @@ class UsageAccessibilityService : AccessibilityService() {
         if (event == null) return
 
         val eventType = event.eventType
+        val appContext = applicationContext
+
+        // Check screen/keyguard state before recording interaction or page change
+        val powerManager = getSystemService(POWER_SERVICE) as? PowerManager
+        val keyguardManager = getSystemService(KEYGUARD_SERVICE) as? KeyguardManager
+        val isInteractive = powerManager?.isInteractive == true
+        val isLocked = keyguardManager?.isKeyguardLocked == true
+        if (!isInteractive || isLocked) {
+            return
+        }
+
+        if (eventType == AccessibilityEvent.TYPE_VIEW_CLICKED ||
+            eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED ||
+            eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED ||
+            eventType == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START
+        ) {
+            InteractionTracker.recordInteraction(System.currentTimeMillis())
+            return
+        }
+
         if (eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
         ) {
             return
         }
 
-        val appContext = applicationContext
         val config = MonitorConfigStore.getMonitorConfig(appContext)
         if (!config.monitoringEnabled) {
             return

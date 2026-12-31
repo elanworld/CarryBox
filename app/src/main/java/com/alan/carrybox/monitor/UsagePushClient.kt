@@ -41,7 +41,17 @@ object UsagePushClient {
             )
         }
 
-        val jsonBody = gson.toJson(payload).toByteArray(Charsets.UTF_8)
+        val jsonBody = if (AppRecordBatchAdapter.isAppRecordBatchEndpoint(safeConfig.endpointUrl)) {
+            val batchItems = AppRecordBatchAdapter.buildBatch(
+                payload,
+                android.os.Build.MODEL.orEmpty()
+            ) { s, e ->
+                InteractionTracker.estimateActionSeconds(s, e)
+            }
+            gson.toJson(batchItems).toByteArray(Charsets.UTF_8)
+        } else {
+            gson.toJson(payload).toByteArray(Charsets.UTF_8)
+        }
         var connection: HttpURLConnection? = null
         return try {
             val url = URL(safeConfig.endpointUrl)
@@ -71,7 +81,7 @@ object UsagePushClient {
             }
 
             val statusCode = connection.responseCode
-            val stream = if (statusCode in 200..299) connection.inputStream else connection.errorStream
+            val stream = if (statusCode in 200..299 && statusCode != 203) connection.inputStream else connection.errorStream
             try {
                 stream?.bufferedReader(Charsets.UTF_8)?.use { reader ->
                     // Drain small snippet safely without retaining large responses
@@ -82,7 +92,7 @@ object UsagePushClient {
                 // Ignore body read failures after status code is captured
             }
 
-            if (statusCode in 200..299) {
+            if (statusCode in 200..299 && statusCode != 203) {
                 HttpPushResponse(
                     success = true,
                     statusCode = statusCode,
