@@ -95,6 +95,7 @@ data class PushConfig(
     val endpointUrl: String = "",
     val authHeaderName: String = DEFAULT_AUTH_HEADER_NAME,
     val authHeaderPrefix: String = DEFAULT_AUTH_HEADER_PREFIX,
+    val authTokenFile: String = "",
     val intervalSeconds: Int = DEFAULT_INTERVAL_SECONDS,
     val batchSize: Int = DEFAULT_BATCH_SIZE,
     val allowInsecureHttp: Boolean = false
@@ -114,6 +115,7 @@ data class PushConfig(
         endpointUrl = endpointUrl.trim(),
         authHeaderName = authHeaderName.trim(),
         authHeaderPrefix = authHeaderPrefix,
+        authTokenFile = authTokenFile.trim(),
         intervalSeconds = intervalSeconds.coerceIn(MIN_INTERVAL_SECONDS, MAX_INTERVAL_SECONDS),
         batchSize = batchSize.coerceIn(MIN_BATCH_SIZE, MAX_BATCH_SIZE)
     )

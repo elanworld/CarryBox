@@ -10,8 +10,17 @@
     <string name="tasker_in_mark_synced">读取后立即标记已同步 (markSynced)</string>
     <string name="tasker_in_ack_up_to_id">确认同步截止 ID (ackUpToId)</string>
     <string name="tasker_in_access_key">预留字段（已无需密钥）</string>
+    <string name="tasker_in_config_json">配置 JSON 内容 (configJson)</string>
+    <string name="tasker_in_config_file_path">配置文件路径 (configFilePath)</string>
+    <string name="tasker_in_config_mode">注入模式 (merge / replace)</string>
 
     <!-- Tasker Output Variable Labels -->
+    <string name="tasker_out_cb_config_status">配置注入结果状态</string>
+    <string name="tasker_out_cb_config_status_html"><b>配置注入结果状态</b></string>
+    <string name="tasker_out_cb_config_path">当前生效配置文件路径</string>
+    <string name="tasker_out_cb_config_path_html"><b>当前生效配置文件路径</b>（config.json）</string>
+    <string name="tasker_out_cb_config_json">当前生效配置 JSON（已脱敏）</string>
+    <string name="tasker_out_cb_config_json_html"><b>当前生效配置 JSON</b>（敏感 Token 已脱敏）</string>
     <string name="tasker_out_cb_json">完整 JSON 响应</string>
     <string name="tasker_out_cb_json_html"><b>完整 JSON 响应</b>（含最新快照、未同步记录与游标信息）</string>
     <string name="tasker_out_cb_latest_package">最新前台应用包名</string>

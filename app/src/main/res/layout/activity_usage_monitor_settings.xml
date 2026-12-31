@@ -84,6 +84,17 @@
                     android:textSize="13sp" />
 
                 <TextView
+                    android:id="@+id/tv_config_file_path"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:fontFamily="monospace"
+                    android:text="配置文件路径：检查中..."
+                    android:textColor="?attr/colorOnSurfaceVariant"
+                    android:textIsSelectable="true"
+                    android:textSize="12sp" />
+
+                <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="14dp"
@@ -368,6 +379,22 @@
 
                     <com.google.android.material.textfield.TextInputEditText
                         android:id="@+id/et_push_token"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="textNoSuggestions" />
+                </com.google.android.material.textfield.TextInputLayout>
+
+                <com.google.android.material.textfield.TextInputLayout
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:hint="可选 Token 文件路径 authTokenFile（优先于上方 Token）"
+                    app:helperText="指向本地纯文本 Token 文件（如 /sdcard/CarryBox/token.txt），推送时自动读取并 trim，便于 Tasker/AI 定时刷新"
+                    app:helperTextEnabled="true">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/et_push_token_file"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:inputType="textNoSuggestions" />

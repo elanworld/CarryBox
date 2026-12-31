@@ -89,6 +89,15 @@
             </intent-filter>
         </activity>
         <activity
+            android:name=".ActivityConfigInjectConfigTaskerAction"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="CarryBox 注入配置">
+            <intent-filter>
+                <action android:name="com.twofortyfouram.locale.intent.action.EDIT_SETTING" />
+            </intent-filter>
+        </activity>
+        <activity
             android:name=".ActivityConfigBasicEvent"
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
@@ -139,6 +148,16 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".monitor.ConfigControlReceiver"
+            android:exported="true"
+            android:permission="android.permission.WRITE_SECURE_SETTINGS">
+            <intent-filter>
+                <action android:name="com.alan.carrybox.action.INJECT_CONFIG" />
+                <action android:name="com.alan.carrybox.action.RELOAD_CONFIG" />
             </intent-filter>
         </receiver>
 

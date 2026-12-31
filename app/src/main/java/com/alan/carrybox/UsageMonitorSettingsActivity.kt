@@ -21,7 +21,9 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.alan.carrybox.monitor.CarryBoxConfigDocument
 import com.alan.carrybox.monitor.MonitorConfig
+import com.alan.carrybox.monitor.MonitorConfigFileEngine
 import com.alan.carrybox.monitor.MonitorConfigStore
 import com.alan.carrybox.monitor.PushConfig
 import com.alan.carrybox.monitor.PushPolicy
@@ -53,6 +55,7 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
     private lateinit var btnOpenAccessibilitySettings: Button
     private lateinit var switchMonitoringEnabled: SwitchMaterial
     private lateinit var tvStorageStatus: TextView
+    private lateinit var tvConfigFilePath: TextView
     private lateinit var etThrottleMs: EditText
     private lateinit var etDedupeMs: EditText
     private lateinit var etMaxRecords: EditText
@@ -71,6 +74,7 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
     private lateinit var etPushHeaderName: EditText
     private lateinit var etPushHeaderPrefix: EditText
     private lateinit var etPushToken: EditText
+    private lateinit var etPushTokenFile: EditText
     private lateinit var tvPushTokenStatus: TextView
     private lateinit var etPushIntervalSec: EditText
     private lateinit var etPushBatchSize: EditText
@@ -93,6 +97,7 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
     private var bindingUi = false
     private var previewLimit: Int = MonitorConfigStore.DEFAULT_PREVIEW_LIMIT
     private var showRawJsonPreview: Boolean = false
+    private var lastBoundConfigDoc: CarryBoxConfigDocument? = null
     private var lastLoadedSummary: StorageSummary? = null
     private var lastLoadedRecentRecords: List<UsageRecord> = emptyList()
 
@@ -114,6 +119,10 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        val latestDoc = MonitorConfigStore.loadConfigDocument(this)
+        if (lastBoundConfigDoc != null && latestDoc != lastBoundConfigDoc) {
+            loadSavedConfigIntoFields(latestDoc)
+        }
         refreshLiveStatus()
     }
 
@@ -127,6 +136,7 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
         btnOpenAccessibilitySettings = findViewById(R.id.btn_open_accessibility_settings)
         switchMonitoringEnabled = findViewById(R.id.switch_monitoring_enabled)
         tvStorageStatus = findViewById(R.id.tv_storage_status)
+        tvConfigFilePath = findViewById(R.id.tv_config_file_path)
         etThrottleMs = findViewById(R.id.et_throttle_ms)
         etDedupeMs = findViewById(R.id.et_dedupe_ms)
         etMaxRecords = findViewById(R.id.et_max_records)
@@ -145,6 +155,7 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
         etPushHeaderName = findViewById(R.id.et_push_header_name)
         etPushHeaderPrefix = findViewById(R.id.et_push_header_prefix)
         etPushToken = findViewById(R.id.et_push_token)
+        etPushTokenFile = findViewById(R.id.et_push_token_file)
         tvPushTokenStatus = findViewById(R.id.tv_push_token_status)
         etPushIntervalSec = findViewById(R.id.et_push_interval_sec)
         etPushBatchSize = findViewById(R.id.et_push_batch_size)
@@ -165,10 +176,12 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
         tvPreviewJson = findViewById(R.id.tv_preview_json)
     }
 
-    private fun loadSavedConfigIntoFields() {
+    private fun loadSavedConfigIntoFields(
+        doc: CarryBoxConfigDocument = MonitorConfigStore.loadConfigDocument(this)
+    ) {
         bindingUi = true
         try {
-            val monitorConfig = MonitorConfigStore.getMonitorConfig(this)
+            val monitorConfig = doc.monitor
             switchMonitoringEnabled.isChecked = monitorConfig.monitoringEnabled
             etThrottleMs.setText(monitorConfig.throttleMs.toString())
             etDedupeMs.setText(monitorConfig.dedupeWindowMs.toString())
@@ -178,19 +191,21 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
 
             switchTaskerEnabled.isChecked = TaskerAuthManager.isTaskerQueryEnabled(this)
 
-            val pushConfig = MonitorConfigStore.getPushConfig(this)
-            switchPushEnabled.isChecked = pushConfig.enabled
-            etPushUrl.setText(pushConfig.endpointUrl)
-            cbAllowInsecureHttp.isChecked = pushConfig.allowInsecureHttp
-            etPushHeaderName.setText(pushConfig.authHeaderName)
-            etPushHeaderPrefix.setText(pushConfig.authHeaderPrefix)
-            etPushToken.setText(MonitorConfigStore.getPushToken(this).orEmpty())
-            etPushIntervalSec.setText(pushConfig.intervalSeconds.toString())
-            etPushBatchSize.setText(pushConfig.batchSize.toString())
+            val pushDoc = doc.push
+            switchPushEnabled.isChecked = pushDoc.enabled
+            etPushUrl.setText(pushDoc.endpointUrl)
+            cbAllowInsecureHttp.isChecked = pushDoc.allowInsecureHttp
+            etPushHeaderName.setText(pushDoc.authHeaderName)
+            etPushHeaderPrefix.setText(pushDoc.authHeaderPrefix)
+            etPushToken.setText(pushDoc.authToken)
+            etPushTokenFile.setText(pushDoc.authTokenFile)
+            etPushIntervalSec.setText(pushDoc.intervalSeconds.toString())
+            etPushBatchSize.setText(pushDoc.batchSize.toString())
 
-            previewLimit = MonitorConfigStore.getPreviewLimit(this)
+            previewLimit = doc.previewLimit
             chipGroupPreviewLimit.check(chipIdForLimit(previewLimit))
             switchPreviewJsonMode.isChecked = showRawJsonPreview
+            lastBoundConfigDoc = doc
         } finally {
             bindingUi = false
         }
@@ -208,6 +223,7 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
         switchMonitoringEnabled.setOnCheckedChangeListener { _, isChecked ->
             if (bindingUi) return@setOnCheckedChangeListener
             MonitorConfigStore.setMonitoringEnabled(this, isChecked)
+            lastBoundConfigDoc = MonitorConfigStore.loadConfigDocument(this)
             if (isChecked && !isUsageAccessibilityEnabled()) {
                 showToast("已开启记录开关，请同时在系统无障碍设置中启用 CarryBox 服务")
             } else {
@@ -231,6 +247,7 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
             ).sanitized()
 
             MonitorConfigStore.saveMonitorConfig(this, config)
+            lastBoundConfigDoc = MonitorConfigStore.loadConfigDocument(this)
             etThrottleMs.setText(config.throttleMs.toString())
             etDedupeMs.setText(config.dedupeWindowMs.toString())
             etMaxRecords.setText(config.maxRecords.toString())
@@ -246,8 +263,11 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
         }
 
         btnRefreshStatus.setOnClickListener {
+            val reloaded = MonitorConfigStore.reloadFromDisk(this)
+            loadSavedConfigIntoFields(reloaded)
+            UsagePushManager.syncSchedule(this)
             refreshLiveStatus()
-            showToast("已刷新状态与预览")
+            showToast("已重新加载本地配置并刷新状态")
         }
 
         btnClearLocalRecords.setOnClickListener {
@@ -294,6 +314,7 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
             if (!isChecked) {
                 val current = MonitorConfigStore.getPushConfig(this).copy(enabled = false)
                 MonitorConfigStore.savePushConfig(this, current)
+                lastBoundConfigDoc = MonitorConfigStore.loadConfigDocument(this)
                 UsagePushManager.cancelAllSchedules(this)
                 showToast("已关闭主动推送")
                 refreshLiveStatus()
@@ -324,7 +345,9 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
         btnClearPushToken.setOnClickListener {
             MonitorConfigStore.clearPushToken(this)
             etPushToken.setText("")
-            showToast("已清除本地保存的推送 Token")
+            etPushTokenFile.setText("")
+            lastBoundConfigDoc = MonitorConfigStore.loadConfigDocument(this)
+            showToast("已清除本地保存的推送 Token 与 Token 文件路径")
             refreshLiveStatus()
         }
 
@@ -346,6 +369,7 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
             if (newLimit != previewLimit) {
                 previewLimit = newLimit
                 MonitorConfigStore.setPreviewLimit(this, newLimit)
+                lastBoundConfigDoc = MonitorConfigStore.loadConfigDocument(this)
                 refreshLiveStatus()
             }
         }
@@ -381,6 +405,7 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
             endpointUrl = etPushUrl.text.toString().trim(),
             authHeaderName = etPushHeaderName.text.toString().trim(),
             authHeaderPrefix = etPushHeaderPrefix.text.toString(),
+            authTokenFile = etPushTokenFile.text.toString().trim(),
             intervalSeconds = etPushIntervalSec.text.toString().trim().toIntOrNull()
                 ?: PushConfig.DEFAULT_INTERVAL_SECONDS,
             batchSize = etPushBatchSize.text.toString().trim().toIntOrNull()
@@ -389,9 +414,17 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
         ).sanitized()
 
         val tokenInput = etPushToken.text.toString().trim()
+        val effectiveToken = if (candidateConfig.authTokenFile.isNotEmpty()) {
+            MonitorConfigFileEngine.readTextFileSafely(candidateConfig.authTokenFile, 64 * 1024L)
+                ?.trim()
+                ?.ifEmpty { null }
+                ?: tokenInput.ifEmpty { null }
+        } else {
+            tokenInput.ifEmpty { null }
+        }
 
         if ((validateWhenEnabled && candidateConfig.enabled) || validateUrlNow) {
-            val check = PushPolicy.validatePushConfig(candidateConfig, tokenInput)
+            val check = PushPolicy.validatePushConfig(candidateConfig, effectiveToken)
             if (!check.valid) {
                 showToast(check.errorMessage ?: "推送配置无效")
                 return false
@@ -400,9 +433,11 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
 
         MonitorConfigStore.savePushConfig(this, candidateConfig)
         MonitorConfigStore.savePushToken(this, tokenInput)
+        lastBoundConfigDoc = MonitorConfigStore.loadConfigDocument(this)
         etPushIntervalSec.setText(candidateConfig.intervalSeconds.toString())
         etPushBatchSize.setText(candidateConfig.batchSize.toString())
         etPushHeaderName.setText(candidateConfig.authHeaderName)
+        etPushTokenFile.setText(candidateConfig.authTokenFile)
 
         UsagePushManager.syncSchedule(this)
         runInBackground {
@@ -424,12 +459,28 @@ class UsageMonitorSettingsActivity : AppCompatActivity() {
             "系统无障碍服务状态：未授权（需前往系统无障碍开启 CarryBox）"
         }
 
+        tvConfigFilePath.text = "配置文件路径：${MonitorConfigStore.getActiveConfigFilePath(this)}"
+
         val currentPushConfig = MonitorConfigStore.getPushConfig(this)
-        tvPushTokenStatus.text = if (MonitorConfigStore.hasPushToken(this)) {
-            val headerName = currentPushConfig.authHeaderName.ifBlank { PushConfig.DEFAULT_AUTH_HEADER_NAME }
-            "可选 Header/Token 状态：已配置（请求将附带 $headerName 头）"
-        } else {
-            "可选 Header/Token 状态：未配置（留空可直接发送请求，不附带认证头）"
+        val inlineToken = MonitorConfigStore.getInlinePushToken(this)
+        val effectiveToken = MonitorConfigStore.getPushToken(this)
+        val headerName = currentPushConfig.authHeaderName.ifBlank { PushConfig.DEFAULT_AUTH_HEADER_NAME }
+        val tokenFromFile = currentPushConfig.authTokenFile.isNotEmpty() &&
+            !MonitorConfigFileEngine.readTextFileSafely(currentPushConfig.authTokenFile, 64 * 1024L)
+                ?.trim()
+                .isNullOrEmpty()
+
+        tvPushTokenStatus.text = when {
+            tokenFromFile ->
+                "可选 Header/Token 状态：已从 authTokenFile 读取（请求将附带 $headerName 头）"
+            !effectiveToken.isNullOrEmpty() && currentPushConfig.authTokenFile.isNotEmpty() ->
+                "可选 Header/Token 状态：Token 文件暂不可读或为空，已回退使用内联 Token（附带 $headerName 头）"
+            !effectiveToken.isNullOrEmpty() && inlineToken.isNotEmpty() ->
+                "可选 Header/Token 状态：已配置内联 Token（请求将附带 $headerName 头）"
+            currentPushConfig.authTokenFile.isNotEmpty() ->
+                "可选 Header/Token 状态：已配置 authTokenFile 但文件不存在或为空（暂不附带认证头）"
+            else ->
+                "可选 Header/Token 状态：未配置（留空可直接发送请求，不附带认证头）"
         }
 
         val limitSnapshot = previewLimit
